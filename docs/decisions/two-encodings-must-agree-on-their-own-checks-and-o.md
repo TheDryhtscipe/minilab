@@ -5,7 +5,7 @@ title: Two encodings must agree on their own checks and on each other, and an am
 type: decision
 scope: internal
 created_at: '2026-11-25T02:00:15.904636Z'
-updated_at: '2026-11-25T02:00:15.904636Z'
+updated_at: '2026-11-28T19:02:47.775903Z'
 ---
 
 # Two encodings must agree on their own checks and on each other, and an ambiguous record is sharpened as a child record
@@ -41,11 +41,29 @@ Then it compares the two encodings. They disagree if any of these differ:
 - the parameter names in their samples;
 - `in_domain` on any sample;
 - the assumption results on any sample;
-- the margin on a sample that both put in the domain. Margins agree only if they have the same sign and are within `rtol` of each other, relative to the larger. There is no absolute tolerance, so two tiny margins of opposite sign disagree.
+- the margin on a sample that both put in the domain. Margins agree if they have the same sign and are within `rtol` of each other, relative to the larger. They also agree if both encodings put the margin within noise of zero (see "Equality cases" below). Otherwise two tiny margins of opposite sign disagree.
 
 Fewer than a quarter of the samples in the domain is also a disagreement. Margins are rebuilt and compared at the sample's own precision.
 
 Margins and certificate methods run only on points that both encodings put in the domain. Calls run in batches of 60, each in a fresh sandbox with its own time limit.
+
+### Equality cases
+
+Bead minilab-3cda4f, 28 November 2026 (user decisions). At a point where a conjecture holds with equality, one encoding can give a margin of exactly 0 and the other rounding noise, such as -3e-52 at 50 digits. The sign test alone calls that a disagreement. In smoke run smoke-itopt-2 this marked two of three records ambiguous, and their restatements cost encoding tokens.
+
+Two margins that fail the sign and `rtol` test still agree when both encodings meet all of these conditions:
+
+- the sample asks for at least `ZERO_MIN_DIGITS` (20) digits;
+- every certificate enclosure of the encoding contains zero;
+- its tightest enclosure has a radius of at most 10^-(p - `ZERO_GUARD_DIGITS`), where p is the sample's precision digits and `ZERO_GUARD_DIGITS` is 10.
+
+A certificate enclosure is what `exact_margin`, `margin_ball`, or `primal_dual` gives, as an arb ball. A loose enclosure cannot pass, and an enclosure that excludes zero is still a disagreement.
+
+The first rule used 10^-ceil(p/2) with no digit floor. The adversarial review showed that it let margins of opposite sign agree within about ±0.2 at p of 1 or 2, because the encoding's sampler chooses p. The guard of 10 digits and the floor of 20 digits close that. The widest window is now about ±2e-10, at p = 20.
+
+Two margins of opposite sign still agree when both are within 2 × 10^-(p - 10) of zero. Agreement cannot tell such margins apart. On the two smoke-run records, the encodings' enclosures had radii of about 1e-48 at 50 digits and 6e-59 at 60 digits, well inside the tolerance. Replayed with the rule, both records agree on all 200 samples.
+
+`_close` in `falsify/reformulate.py` still uses the sign test alone (minilab-d639be).
 
 ### What happens after a disagreement
 
