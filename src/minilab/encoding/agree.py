@@ -248,6 +248,24 @@ def _margins_close(a: mpmath.mpf, b: mpmath.mpf, rtol: float) -> bool:
     return _same_sign(a, b) and bool(abs(a - b) <= rtol * max(abs(a), abs(b)))
 
 
+def _zero_tolerance(digits: int) -> flint.arb:
+    """The widest enclosure that may call a margin zero at `digits` digits: 10^-ceil(digits/2)."""
+    return flint.arb(flint.fmpq(1, 10 ** ((digits + 1) // 2)))
+
+
+def _certainly_zero_case(claims: Sequence[flint.arb], digits: int) -> bool:
+    """Say whether an encoding's certificate enclosures put the margin at zero.
+
+    Every enclosure must contain zero, and the tightest must have a radius of
+    at most `_zero_tolerance(digits)`. A loose enclosure cannot pass, and one
+    that excludes zero means the encoding says the margin is certainly not zero.
+    """
+    if not claims or not all(c.contains(0) for c in claims):
+        return False
+    tolerance = _zero_tolerance(digits)
+    return any(bool(c.rad() <= tolerance) for c in claims)
+
+
 def _predicates(
     output: EncodingOutput, i: int, assumptions: int, where: str
 ) -> tuple[bool, list[bool]]:
@@ -269,13 +287,14 @@ def _predicates(
 
 def _margin(
     output: EncodingOutput, k: int, capabilities: Sequence[str], rtol: float, where: str
-) -> mpmath.mpf:
-    """The margin from call group `k`, checked against the encoding's certificate methods."""
+) -> tuple[mpmath.mpf, list[flint.arb]]:
+    """The margin from call group `k` and its certificate enclosures, checked against each other."""
     step = 1 + len(capabilities)
     margin = _rebuild(output.results[step * k], f"margin raised {where}")
     if type(margin) is not mpmath.mpf:
         raise _Broken(f"its margin is not a finite mpf {where}")
     widened = _widen(_mpf_ball(margin), rtol)
+    claims: list[flint.arb] = []
     for j, method in enumerate(capabilities, start=1):
         claim = _claim_ball(
             method, _rebuild(output.results[step * k + j], f"{method} raised {where}")
@@ -285,7 +304,8 @@ def _margin(
                 f"its {method} {claim.str(12)} contradicts its margin "
                 f"{mpmath.nstr(margin, 12)} {where}"
             )
-    return margin
+        claims.append(claim)
+    return margin, claims
 
 
 def agree(
@@ -309,8 +329,11 @@ def agree(
     every sample from both uses the same parameter names; both give the same
     `in_domain` and `assumptions` on every sample; on samples both put in the
     domain, the margins have the same sign and are within `rtol` of each other
-    relative to the larger; and at least a quarter of the samples are in the
-    domain.
+    relative to the larger, or the point is an equality case for both (every
+    certificate enclosure of each contains zero, and each has one with a radius
+    of at most 10^-ceil(p/2) at the sample's p digits, so that rounding noise
+    around a zero margin is not a disagreement); and at least a quarter of the
+    samples are in the domain.
 
     Never raises for anything an encoding does. Raise SandboxUnavailable if
     the sandbox cannot run an empty encoding, and ValueError for `n` below 2.
@@ -368,6 +391,7 @@ def agree(
         return _no(f"only {len(inside)} of {n} samples are in the domain", n)
     # Pass 2: margins and certificate methods, only where both say in domain.
     margins: dict[Label, list[mpmath.mpf]] = {}
+    enclosures: dict[Label, list[list[flint.arb]]] = {}
     for label in ("a", "b"):
         methods = cast(list[Method], ["margin", *caps[label]])
         calls = [
@@ -379,20 +403,26 @@ def agree(
         if output.failure is not None:
             return _no(f"encoding {label} failed: {output.failure}", broken=label)
         margins[label] = []
+        enclosures[label] = []
         for k, i in enumerate(inside):
             x = points[i]
             with working_digits(x.precision_digits):
                 try:
-                    margins[label].append(
-                        _margin(output, k, caps[label], rtol, f"at sample {i} {dict(x.values)}")
+                    margin, claims = _margin(
+                        output, k, caps[label], rtol, f"at sample {i} {dict(x.values)}"
                     )
                 except _Broken as exc:
                     return _no(f"encoding {label} failed: {exc}", i, broken=label)
+            margins[label].append(margin)
+            enclosures[label].append(claims)
     for k, i in enumerate(inside):
         x = points[i]
         m_a, m_b = margins["a"][k], margins["b"][k]
         with working_digits(x.precision_digits):
-            close = _margins_close(m_a, m_b, rtol)
+            close = _margins_close(m_a, m_b, rtol) or (
+                _certainly_zero_case(enclosures["a"][k], x.precision_digits)
+                and _certainly_zero_case(enclosures["b"][k], x.precision_digits)
+            )
             shown = (mpmath.nstr(m_a, 12), mpmath.nstr(m_b, 12))
         if not close:
             return _no(

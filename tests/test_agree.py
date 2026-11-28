@@ -252,6 +252,92 @@ def test_margins_are_compared_beyond_double_precision() -> None:
     assert result.reason is not None and "margin differs" in result.reason
 
 
+SQUARE = toy("(t - 5) ** 2 / 10", name="Square")
+
+
+def noisy(radius: str, *, exact_at_5: str | None = None) -> str:
+    """Like SQUARE, but at t = 5 the margin is -1e-40, as rounding noise gives.
+
+    Its margin_ball there is a ball of `radius` (a Python expression) around
+    -1e-40. With `exact_at_5`, it also has an exact_margin, which gives that
+    value at t = 5.
+    """
+    exact = (
+        f"""
+    def exact_margin(self, x: Instance) -> Fraction:
+        t = to_fraction(x.values["t"])
+        return {exact_at_5} if t == 5 else (t - 5) ** 2 / 10
+"""
+        if exact_at_5 is not None
+        else ""
+    )
+    return f"""
+import random
+from fractions import Fraction
+
+import flint
+import mpmath
+
+from minilab.encoding.api import Instance, to_fraction
+
+
+class Noisy:
+    def margin(self, x: Instance) -> mpmath.mpf:
+        t = to_fraction(x.values["t"])
+        if t == 5:
+            return mpmath.mpf(-1) / mpmath.mpf(10) ** 40
+        value = (t - 5) ** 2 / 10
+        return mpmath.mpf(value.numerator) / value.denominator
+
+    def margin_ball(self, x: Instance) -> flint.arb:
+        t = to_fraction(x.values["t"])
+        if t == 5:
+            return flint.arb(flint.fmpq(-1, 10**40)) + flint.arb(0, {radius})
+        value = (t - 5) ** 2 / 10
+        return flint.arb(flint.fmpq(value.numerator, value.denominator))
+
+    def assumptions(self, x: Instance) -> list[bool]:
+        return [True]
+
+    def in_domain(self, x: Instance) -> bool:
+        t = to_fraction(x.values["t"])
+        return 0 <= t <= 9
+
+    def near_degenerate(self, x: Instance) -> bool:
+        return False
+
+    def sample(self, rng: random.Random) -> Instance:
+        return Instance(values={{"t": str(rng.randint(0, 9))}}, precision_digits=30)
+{exact}
+
+ENCODING = Noisy
+"""
+
+
+def test_equality_case_with_tight_enclosures_agrees() -> None:
+    # At t = 5 one margin is exactly 0 and the other is -1e-40, but both
+    # enclosures contain zero and are far tighter than 10^-15 (30 digits).
+    assert agree(SQUARE, noisy("1e-28"), n=20, assumptions=1).agreed
+    assert agree(noisy("1e-28"), SQUARE, n=20, assumptions=1).agreed
+
+
+@pytest.mark.parametrize(
+    ("radius", "exact_at_5"),
+    [
+        ("1e-10", None),  # contains zero, but too loose to call it zero
+        ("1e-50", None),  # tight, and certainly below zero
+        ("1e-28", "Fraction(-1, 10**40)"),  # the ball holds zero; the exact margin does not
+    ],
+)
+def test_equality_case_needs_every_enclosure_tight_around_zero(
+    radius: str, exact_at_5: str | None
+) -> None:
+    result = agree(SQUARE, noisy(radius, exact_at_5=exact_at_5), n=20, assumptions=1)
+    assert not result.agreed and result.broken is None
+    assert result.reason is not None and "margin differs" in result.reason
+    assert "'t': Fraction(5, 1)" in result.reason
+
+
 def test_parameter_names_must_match() -> None:
     result = agree(GOOD, RENAMED, n=20, assumptions=1)
     assert not result.agreed and result.broken is None
