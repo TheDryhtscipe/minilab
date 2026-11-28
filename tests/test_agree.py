@@ -255,12 +255,19 @@ def test_margins_are_compared_beyond_double_precision() -> None:
 SQUARE = toy("(t - 5) ** 2 / 10", name="Square")
 
 
-def noisy(radius: str, *, exact_at_5: str | None = None) -> str:
+def noisy(
+    radius: str,
+    *,
+    exact_at_5: str | None = None,
+    pair_at_5: str | None = None,
+    digits: int = 30,
+) -> str:
     """Like SQUARE, but at t = 5 the margin is -1e-40, as rounding noise gives.
 
     Its margin_ball there is a ball of `radius` (a Python expression) around
     -1e-40. With `exact_at_5`, it also has an exact_margin, which gives that
-    value at t = 5.
+    value at t = 5; with `pair_at_5`, a primal_dual giving that pair of arbs.
+    Its samples ask for `digits` digits.
     """
     exact = (
         f"""
@@ -269,6 +276,19 @@ def noisy(radius: str, *, exact_at_5: str | None = None) -> str:
         return {exact_at_5} if t == 5 else (t - 5) ** 2 / 10
 """
         if exact_at_5 is not None
+        else ""
+    )
+    pair = (
+        f"""
+    def primal_dual(self, x: Instance) -> tuple[flint.arb, flint.arb]:
+        t = to_fraction(x.values["t"])
+        if t == 5:
+            return {pair_at_5}
+        value = (t - 5) ** 2 / 10
+        ball = flint.arb(flint.fmpq(value.numerator, value.denominator))
+        return ball, ball
+"""
+        if pair_at_5 is not None
         else ""
     )
     return f"""
@@ -307,32 +327,62 @@ class Noisy:
         return False
 
     def sample(self, rng: random.Random) -> Instance:
-        return Instance(values={{"t": str(rng.randint(0, 9))}}, precision_digits=30)
-{exact}
+        return Instance(values={{"t": str(rng.randint(0, 9))}}, precision_digits={digits})
+{exact}{pair}
 
 ENCODING = Noisy
 """
 
 
-def test_equality_case_with_tight_enclosures_agrees() -> None:
-    # At t = 5 one margin is exactly 0 and the other is -1e-40, but both
-    # enclosures contain zero and are far tighter than 10^-15 (30 digits).
-    assert agree(SQUARE, noisy("1e-28"), n=20, assumptions=1).agreed
-    assert agree(noisy("1e-28"), SQUARE, n=20, assumptions=1).agreed
+def square(digits: int) -> str:
+    """SQUARE, sampling at `digits` digits."""
+    return SQUARE.replace("precision_digits=30", f"precision_digits={digits}")
 
 
 @pytest.mark.parametrize(
-    ("radius", "exact_at_5"),
+    ("digits", "radius"),
     [
-        ("1e-10", None),  # contains zero, but too loose to call it zero
-        ("1e-50", None),  # tight, and certainly below zero
-        ("1e-28", "Fraction(-1, 10**40)"),  # the ball holds zero; the exact margin does not
+        (30, "1e-28"),  # the size of the noise in the smoke run
+        (30, "1e-21"),  # just inside 10^-(30 - 10)
+        (41, "1e-32"),  # just inside 10^-(41 - 10)
+        (20, "1e-28"),  # the fewest digits that may call a margin zero
+    ],
+)
+def test_equality_case_with_tight_enclosures_agrees(digits: int, radius: str) -> None:
+    # At t = 5 one margin is exactly 0 and the other is -1e-40, but both
+    # enclosures contain zero and are tighter than 10^-(p - 10).
+    noise = noisy(radius, digits=digits)
+    assert agree(square(digits), noise, n=20, assumptions=1).agreed
+    assert agree(noise, square(digits), n=20, assumptions=1).agreed
+
+
+@pytest.mark.parametrize("noisy_first", [False, True])
+@pytest.mark.parametrize(
+    ("radius", "digits", "exact_at_5", "pair_at_5"),
+    [
+        ("1e-10", 30, None, None),  # contains zero, but too loose to call it zero
+        ("1e-19", 30, None, None),  # just outside 10^-(30 - 10)
+        ("1e-30", 41, None, None),  # just outside 10^-(41 - 10)
+        ("1e-28", 19, None, None),  # tight, but the sample asks for too few digits
+        ("1e-50", 30, None, None),  # tight, and certainly below zero
+        # The ball holds zero; the exact margin, tighter still, does not.
+        ("1e-28", 30, "Fraction(-1, 10**40)", None),
+        # The ball holds zero; the duality bounds, looser, do not. (An arb
+        # radius has about 30 bits, so the union must stay well clear of zero.)
+        (
+            "1e-35",
+            30,
+            None,
+            "(flint.arb(flint.fmpq(-1, 10**33)), flint.arb(flint.fmpq(-1, 10**41)))",
+        ),
     ],
 )
 def test_equality_case_needs_every_enclosure_tight_around_zero(
-    radius: str, exact_at_5: str | None
+    radius: str, digits: int, exact_at_5: str | None, pair_at_5: str | None, noisy_first: bool
 ) -> None:
-    result = agree(SQUARE, noisy(radius, exact_at_5=exact_at_5), n=20, assumptions=1)
+    noise = noisy(radius, exact_at_5=exact_at_5, pair_at_5=pair_at_5, digits=digits)
+    pair = (noise, square(digits)) if noisy_first else (square(digits), noise)
+    result = agree(*pair, n=20, assumptions=1)
     assert not result.agreed and result.broken is None
     assert result.reason is not None and "margin differs" in result.reason
     assert "'t': Fraction(5, 1)" in result.reason

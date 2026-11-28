@@ -88,6 +88,13 @@ MAX_SHARPEN_ATTEMPTS = 2
 # names its own precision for evaluation.
 SAMPLE_DIGITS = 50
 
+# Two margins that differ still agree when both encodings enclose their margin
+# within 10^-(p - ZERO_GUARD_DIGITS) of zero at the sample's p digits: rounding
+# noise at an equality case. The sampler picks p, so below ZERO_MIN_DIGITS this
+# never applies, and the widest window is about 10^-10.
+ZERO_GUARD_DIGITS = 10
+ZERO_MIN_DIGITS = 20
+
 # The most calls in one sandbox run. Each run gets the whole time limit, so an
 # encoding has about `timeout_s / BATCH_CALLS` seconds per call.
 BATCH_CALLS = 60
@@ -249,18 +256,25 @@ def _margins_close(a: mpmath.mpf, b: mpmath.mpf, rtol: float) -> bool:
 
 
 def _zero_tolerance(digits: int) -> flint.arb:
-    """The widest enclosure that may call a margin zero at `digits` digits: 10^-ceil(digits/2)."""
-    return flint.arb(flint.fmpq(1, 10 ** ((digits + 1) // 2)))
+    """The largest enclosure radius that may call a margin zero at `digits` digits.
 
-
-def _certainly_zero_case(claims: Sequence[flint.arb], digits: int) -> bool:
-    """Say whether an encoding's certificate enclosures put the margin at zero.
-
-    Every enclosure must contain zero, and the tightest must have a radius of
-    at most `_zero_tolerance(digits)`. A loose enclosure cannot pass, and one
-    that excludes zero means the encoding says the margin is certainly not zero.
+    It is 10^-(digits - ZERO_GUARD_DIGITS): rounding noise at `digits` digits
+    is far smaller, and a real margin this small is beyond what agreement can
+    tell apart.
     """
-    if not claims or not all(c.contains(0) for c in claims):
+    return flint.arb(flint.fmpq(1, 10 ** (digits - ZERO_GUARD_DIGITS)))
+
+
+def _zero_case(claims: Sequence[flint.arb], digits: int) -> bool:
+    """Say whether an encoding's certificate enclosures put its margin within noise of zero.
+
+    The sample must ask for at least `ZERO_MIN_DIGITS` digits, every enclosure
+    must contain zero, and the tightest must have a radius of at most
+    `_zero_tolerance(digits)`. So the margin is within twice that of zero. A
+    loose enclosure cannot pass, and one that excludes zero means the encoding
+    says the margin is certainly not zero.
+    """
+    if digits < ZERO_MIN_DIGITS or not claims or not all(c.contains(0) for c in claims):
         return False
     tolerance = _zero_tolerance(digits)
     return any(bool(c.rad() <= tolerance) for c in claims)
@@ -329,11 +343,13 @@ def agree(
     every sample from both uses the same parameter names; both give the same
     `in_domain` and `assumptions` on every sample; on samples both put in the
     domain, the margins have the same sign and are within `rtol` of each other
-    relative to the larger, or the point is an equality case for both (every
-    certificate enclosure of each contains zero, and each has one with a radius
-    of at most 10^-ceil(p/2) at the sample's p digits, so that rounding noise
-    around a zero margin is not a disagreement); and at least a quarter of the
-    samples are in the domain.
+    relative to the larger, or both put the margin within noise of zero (the
+    sample asks for p >= ZERO_MIN_DIGITS digits, every certificate enclosure of
+    each contains zero, and each has one with a radius of at most
+    10^-(p - ZERO_GUARD_DIGITS)); and at least a quarter of the samples are in
+    the domain. The second case lets rounding noise at an equality case agree
+    with an exact zero; it also lets margins of opposite sign agree when both
+    are within 2 * 10^-(p - ZERO_GUARD_DIGITS) of zero.
 
     Never raises for anything an encoding does. Raise SandboxUnavailable if
     the sandbox cannot run an empty encoding, and ValueError for `n` below 2.
@@ -420,8 +436,8 @@ def agree(
         m_a, m_b = margins["a"][k], margins["b"][k]
         with working_digits(x.precision_digits):
             close = _margins_close(m_a, m_b, rtol) or (
-                _certainly_zero_case(enclosures["a"][k], x.precision_digits)
-                and _certainly_zero_case(enclosures["b"][k], x.precision_digits)
+                _zero_case(enclosures["a"][k], x.precision_digits)
+                and _zero_case(enclosures["b"][k], x.precision_digits)
             )
             shown = (mpmath.nstr(m_a, 12), mpmath.nstr(m_b, 12))
         if not close:
