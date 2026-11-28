@@ -1,0 +1,30 @@
+[
+ [
+  "graphs-spectral",
+  "random-matrices"
+ ],
+ [
+  "gradient-flows",
+  "probability"
+ ],
+ [
+  "gradient-flows",
+  "kernels"
+ ],
+ [
+  "hd-statistics",
+  "probability"
+ ],
+ [
+  "hd-statistics",
+  "kernels"
+ ],
+ [
+  "information-theory",
+  "probability"
+ ],
+ [
+  "optimisation",
+  "probability"
+ ]
+]
