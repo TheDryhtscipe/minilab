@@ -32,11 +32,15 @@ from minilab.certify import CERTIFICATE, check_kill
 from minilab.encoding.sandbox import DEFAULT_TIMEOUT_S, Sandboxed
 from minilab.falsify.mechanism import MechanismResult, check_mechanism
 from minilab.falsify.reformulate import CHECK_SAMPLES, reformulate_and_attack
-from minilab.falsify.search import AttackResult, SearchBudget, attack
+from minilab.falsify.search import AttackResult, Deadline, SearchBudget, attack
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, NoChecker
 from minilab.models.backends import Backend
 from minilab.records import Family, Record, Stage, StageOutput, Status
+
+FALSIFIER_TIME_CAP_S = 1200.0
+"""The most wall-clock time the falsifier spends on one record (user decision,
+29 November 2026, bead minilab-6dac78)."""
 
 
 class SearchFailed(Exception):
@@ -104,6 +108,7 @@ def run_falsifier_stage(
     checks: int = CHECK_SAMPLES,
     seed: int = 0,
     timeout_s: float = DEFAULT_TIMEOUT_S,
+    time_cap_s: float = FALSIFIER_TIME_CAP_S,
 ) -> FalsifierResult:
     """Attack a record and write its falsifier stage, as the module describes.
 
@@ -123,7 +128,8 @@ def run_falsifier_stage(
     certify = partial(check_kill, first, second, assumptions=assumptions)
     rng = random.Random(f"{record.id}:{seed}")
     plan = search or SearchBudget()
-    result = attack(first, plan, rng, assumptions=assumptions, certify=certify)
+    deadline = Deadline(time_cap_s)
+    result = attack(first, plan, rng, assumptions=assumptions, certify=certify, deadline=deadline)
     notes: list[str] = []
     if not result.killed:
         _no_sandbox_failure(record_id, first, second)
@@ -142,6 +148,7 @@ def run_falsifier_stage(
                 direct=result,
                 original_source=first.source,
                 timeout_s=timeout_s,
+                deadline=deadline,
             )
         except NoChecker as exc:
             notes.append(f"No reformulation: {exc}.")
@@ -167,6 +174,16 @@ def run_falsifier_stage(
     else:
         _no_sandbox_failure(record_id, first, second)
 
+    hit = (
+        result.coverage.capped
+        or result.reformulations_not_tried > 0
+        or any(a.coverage is not None and a.coverage.capped for a in result.reformulations)
+    )
+    if hit:
+        notes.append(
+            f"Stopped at the falsifier time cap of {time_cap_s:g} s; "
+            f"{result.reformulations_not_tried} reformulation(s) not tried."
+        )
     directory = run_dir / "falsifier"
     directory.mkdir(parents=True, exist_ok=True)
     attempts = [
@@ -178,6 +195,11 @@ def run_falsifier_stage(
         "rejected": cast(list[JsonValue], result.rejected),
         "reformulations": cast(list[JsonValue], attempts),
         "coverage": cast(dict[str, JsonValue], result.coverage.model_dump(mode="json")),
+        "time_cap": {
+            "seconds": time_cap_s,
+            "hit": hit,
+            "reformulations_not_tried": result.reformulations_not_tried,
+        },
     }
     if result.certificate is not None:
         status = Status.killed

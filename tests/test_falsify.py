@@ -37,14 +37,16 @@ from minilab.falsify.coverage import CoverageReport
 from minilab.falsify.mechanism import check_mechanism
 from minilab.falsify.reformulate import check_reformulation, reformulate_and_attack
 from minilab.falsify.search import (
+    Deadline,
     Evaluation,
     LocalEvaluator,
     SandboxEvaluator,
     SearchBudget,
     attack,
+    coverage_of,
     search,
 )
-from minilab.falsify.stage import CertificationFailed, run_falsifier_stage
+from minilab.falsify.stage import FALSIFIER_TIME_CAP_S, CertificationFailed, run_falsifier_stage
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, ModelReply, ModelUnavailable, default_backends
 from minilab.models.backends import Backend
@@ -828,3 +830,153 @@ def test_stepwise_nelder_mead_matches_scipy_without_ties() -> None:
     except StopIteration:
         pass
     assert ours == theirs
+
+
+# --- the time cap (bead minilab-6dac78) ---
+
+
+class Ticks:
+    """A clock that only moves when a test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class TickingEvaluator(CountingEvaluator):
+    """A CountingEvaluator whose every batch takes one second on `clock`."""
+
+    def __init__(self, enc: Planted, clock: Ticks) -> None:
+        super().__init__(enc)
+        self.clock = clock
+
+    def evaluate(self, points: Sequence[Instance]) -> list[Evaluation]:
+        self.clock.now += 1
+        return super().evaluate(points)
+
+
+def test_search_stops_at_the_time_cap() -> None:
+    budget = SearchBudget(starts=8, local_evaluations=60, boundary_rays=4)
+    full = search(LocalEvaluator(Planted()), budget, random.Random(1))
+    clock = Ticks()
+    evaluator = TickingEvaluator(Planted(), clock)
+    capped = search(evaluator, budget, random.Random(1), deadline=Deadline(5, clock=clock))
+    # The starts batch ends at second 1, four local rounds at seconds 2 to 5,
+    # and then the cap stops every further batch, boundary rays included.
+    assert len(evaluator.batches) == 5
+    assert capped.capped and not full.capped
+    assert capped.local_evaluations == 4 * 8 < full.local_evaluations
+    assert capped.boundary_points == 0 < full.boundary_points
+    report = coverage_of(capped)
+    assert report.capped and not coverage_of(full).capped
+    assert any("time cap" in line for line in report.uncovered)
+    assert not any("time cap" in line for line in coverage_of(full).uncovered)
+
+
+def test_a_search_that_finishes_inside_the_cap_is_not_capped() -> None:
+    budget = SearchBudget(starts=8, local_evaluations=60, boundary_rays=4)
+    clock = Ticks()
+    outcome = search(
+        TickingEvaluator(Planted(), clock),
+        budget,
+        random.Random(1),
+        deadline=Deadline(10_000, clock=clock),
+    )
+    assert not outcome.capped
+    assert (
+        outcome.local_evaluations
+        == search(LocalEvaluator(Planted()), budget, random.Random(1)).local_evaluations
+    )
+
+
+def test_no_reformulation_is_asked_for_after_the_time_cap(
+    store: RecordStore, ledger: Ledger
+) -> None:
+    store.create(make_record())
+    fakes = all_say(fenced(SHIFTED))
+    result = reformulate_and_attack(
+        store.load(f"{RUN}.a"),
+        Integers,
+        certify=partial(check_certificate, Integers, assumptions=1),
+        ledger=ledger,
+        budget=BUDGET,
+        backends=fakes,
+        search=no_search(),
+        rng=random.Random(0),
+        max_reformulations=2,
+        checks=40,
+        deadline=Deadline(0, clock=Ticks()),
+    )
+    assert not result.killed
+    assert result.reformulations == []
+    assert result.reformulations_not_tried == 2
+    assert all(fake.prompts == [] for fake in fakes.values())
+
+
+def test_stage_writes_a_capped_survival_with_its_coverage(
+    store: RecordStore, ledger: Ledger
+) -> None:
+    record_id = encoded(store, TRUE_TOY)
+    fakes = all_say(fenced(HALVES))
+    result = run_falsifier_stage(
+        record_id,
+        ledger=ledger,
+        budget=BUDGET,
+        backends=fakes,
+        search=SearchBudget(starts=6, local_evaluations=50, boundary_rays=2),
+        max_reformulations=2,
+        checks=40,
+        time_cap_s=0,
+    )
+    assert result.status is Status.survived
+    output = store.load(record_id).stages[Stage.falsifier]
+    assert output.data["time_cap"] == {
+        "seconds": 0.0,
+        "hit": True,
+        "reformulations_not_tried": 2,
+    }
+    assert "time cap" in output.notes
+    report = CoverageReport.model_validate_json(
+        (store.root / "runs" / RUN / output.evidence[0]).read_text()
+    )
+    assert report.capped
+    assert report.evaluations > 0
+    assert report.local_evaluations == 0
+    assert all(fake.prompts == [] for fake in fakes.values())
+
+
+def test_stage_reports_an_uncapped_run(store: RecordStore, ledger: Ledger) -> None:
+    record_id = encoded(store, TRUE_TOY)
+    run_falsifier_stage(
+        record_id,
+        ledger=ledger,
+        budget=BUDGET,
+        backends=all_say(fenced(HALVES)),
+        search=SearchBudget(starts=6, local_evaluations=0, boundary_rays=2),
+        max_reformulations=1,
+        checks=40,
+    )
+    output = store.load(record_id).stages[Stage.falsifier]
+    assert output.data["time_cap"] == {
+        "seconds": FALSIFIER_TIME_CAP_S,
+        "hit": False,
+        "reformulations_not_tried": 0,
+    }
+    assert FALSIFIER_TIME_CAP_S == 1200
+
+
+def test_a_kill_found_before_the_cap_is_still_certified(store: RecordStore, ledger: Ledger) -> None:
+    record_id = encoded(store, FALSE_TOY)
+    result = run_falsifier_stage(
+        record_id,
+        ledger=ledger,
+        budget=BUDGET,
+        backends=all_say(fenced("import os\nENCODING = object\n")),
+        search=SearchBudget(starts=6, local_evaluations=50, boundary_rays=0),
+        time_cap_s=0,
+    )
+    assert result.status is Status.killed
+    output = store.load(record_id).stages[Stage.falsifier]
+    assert f"falsifier/{record_id}.certificate.json" in output.evidence
