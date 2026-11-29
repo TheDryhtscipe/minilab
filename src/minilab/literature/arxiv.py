@@ -59,9 +59,14 @@ class Paper(BaseModel):
     pdf_url: str
 
 
+def clean_phrase(phrase: str) -> str:
+    """`phrase` without arXiv query syntax, its spaces collapsed."""
+    return " ".join(_SYNTAX.sub(" ", phrase).split())
+
+
 def arxiv_query(phrases: list[str]) -> str:
     """An arXiv search expression that needs every phrase somewhere in a paper."""
-    cleaned = [" ".join(_SYNTAX.sub(" ", p).split()) for p in phrases]
+    cleaned = [clean_phrase(p) for p in phrases]
     return " AND ".join(f'all:"{p}"' for p in cleaned if p)
 
 
