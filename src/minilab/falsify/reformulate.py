@@ -13,7 +13,8 @@ of the same claim, as a module run in the sandbox. Its class (bound to
 Before use, `check_reformulation` checks on `n` samples (half from each
 sampler) that the maps agree with the original margin: a round trip
 there-and-back keeps the point's validity and its margin, within `rtol`, and
-the new sampler reaches the original domain often enough. A reformulation that
+the new sampler reaches the original domain often enough. At an equality case
+two margins within rounding noise of zero also match (see `_close`). A reformulation that
 fails is refused and never searched.
 
 An accepted one is searched with the original encoding's own margin and
@@ -34,6 +35,7 @@ import mpmath
 from pydantic import BaseModel, ConfigDict, Field
 
 from minilab.certify.result import working_digits
+from minilab.encoding.agree import ZERO_GUARD_DIGITS, ZERO_MIN_DIGITS
 from minilab.encoding.api import EncodingFactory, Instance
 from minilab.encoding.prompts import extract_source
 from minilab.encoding.sandbox import ALLOWED_MODULES, DEFAULT_TIMEOUT_S, Method
@@ -128,11 +130,22 @@ class ReformulatedEvaluator:
         return out
 
 
-def _close(a: mpmath.mpf, b: mpmath.mpf, rtol: float) -> bool:
-    """Same sign, and within `rtol` of each other relative to the larger."""
-    if (a > 0) != (b > 0) or (a < 0) != (b < 0):
+def _close(a: mpmath.mpf, b: mpmath.mpf, rtol: float, digits: int) -> bool:
+    """Say whether two margins match: the same sign and within `rtol`, or both noise at zero.
+
+    At an equality case, a round trip moves the point by rounding, so a margin
+    of exactly 0 can come back as 1e-60 or -3e-52. Those match when the sample
+    asks for at least `ZERO_MIN_DIGITS` digits and both margins are within
+    10^-(digits - ZERO_GUARD_DIGITS) of zero, the window encoding agreement
+    uses. The margins here are plain values with no enclosures, so two margins
+    of opposite sign inside the window also match.
+    """
+    if (a > 0) == (b > 0) and (a < 0) == (b < 0) and abs(a - b) <= rtol * max(abs(a), abs(b)):
+        return True
+    if digits < ZERO_MIN_DIGITS:
         return False
-    return bool(abs(a - b) <= rtol * max(abs(a), abs(b)))
+    window = mpmath.mpf(10) ** -(digits - ZERO_GUARD_DIGITS)
+    return bool(abs(a) <= window and abs(b) <= window)
 
 
 def check_reformulation(
@@ -206,8 +219,9 @@ def check_reformulation(
             continue
         if e.valid and e.margin is not None and e2.margin is not None:
             compared += 1
-            with working_digits(max(x.precision_digits, x2.precision_digits)):
-                if not _close(e.margin, e2.margin, rtol):
+            digits = max(x.precision_digits, x2.precision_digits)
+            with working_digits(digits):
+                if not _close(e.margin, e2.margin, rtol, digits):
                     margin_gap = margin_gap or (
                         f"the round trip changes the margin {where}: "
                         f"{mpmath.nstr(e.margin, 12)} against {mpmath.nstr(e2.margin, 12)}"
