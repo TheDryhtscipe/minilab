@@ -167,10 +167,14 @@ class Line:
 
 
 class Touching:
-    """Over t in [0, 5], sampled at integers up to 4: margin (t - 2)^2, zero at t = 2."""
+    """Over t in [0, 5], sampled at integers up to 4: margin (t - 2)^2, zero at t = 2.
 
-    def __init__(self, digits: int = 30) -> None:
+    With `only_two`, the sampler gives only the equality case t = 2.
+    """
+
+    def __init__(self, digits: int = 30, only_two: bool = False) -> None:
         self.digits = digits
+        self.only_two = only_two
 
     def exact_margin(self, x: Instance) -> Fraction:
         return (scalar(x, "t") - 2) ** 2
@@ -189,7 +193,8 @@ class Touching:
         return False
 
     def sample(self, rng: random.Random) -> Instance:
-        return Instance(values={"t": str(rng.randint(0, 4))}, precision_digits=self.digits)
+        t = 2 if self.only_two else rng.randint(0, 4)
+        return Instance(values={"t": str(t)}, precision_digits=self.digits)
 
 
 def no_search(starts: int = 8) -> SearchBudget:
@@ -563,34 +568,65 @@ def test_good_reformulation_accepted() -> None:
     assert check.accepted, check.reason
 
 
-def nudged(digits: int) -> str:
-    """A reformulation whose map back moves t by 10^-digits: rounding noise, or more."""
-    return reformulation("t", f"u + Fraction(1, 10**{digits})", "rng.randint(0, 4)")
+def nudged(shift: str, sample: str = "rng.randint(0, 4)") -> str:
+    """A reformulation whose map back moves t by `shift`, a Fraction expression in `y`."""
+    return reformulation("t", f"u + {shift}", sample)
+
+
+def window_check(source: str, digits: int = 30) -> str | None:
+    """Check `source` against the original sampler at t = 2 only; the reason if refused."""
+    check = check_reformulation(
+        source, LocalEvaluator(Touching(digits, only_two=True)), random.Random(0), n=40
+    )
+    return check.reason
 
 
 def test_reformulation_accepted_at_an_equality_case() -> None:
     # At t = 2 the margin is 0, and after a round trip it is 10^-60 (or
     # 4 * 10^-60 from the reformulation's own samples): rounding noise at 30
     # digits, so the maps agree with the margin.
-    check = check_reformulation(nudged(30), LocalEvaluator(Touching()), random.Random(0), n=40)
+    source = nudged("Fraction(1, 10**30)")
+    check = check_reformulation(source, LocalEvaluator(Touching()), random.Random(0), n=40)
     assert check.accepted, check.reason
 
 
 def test_equality_case_floor_needs_twenty_digits() -> None:
     # The same noise at 15 digits: below ZERO_MIN_DIGITS the floor does not apply.
-    check = check_reformulation(
-        nudged(30), LocalEvaluator(Touching(digits=15)), random.Random(0), n=40
+    reason = window_check(nudged("Fraction(1, 10**30)", "2"), digits=15)
+    assert reason is not None and "changes the margin at {'t': '2'}" in reason
+
+
+def test_equality_case_window_edges() -> None:
+    # The window at 30 digits is 10^-20. Shifts of 3 * 10^-11 give margins of
+    # 9e-22 and, from the reformulation's own samples, 3.6e-21: inside.
+    assert window_check(nudged("Fraction(3, 10**11)", "2")) is None
+    # A shift of 1.5 * 10^-10 gives 0 against 2.25e-20: one margin outside.
+    reason = window_check(nudged("Fraction(15, 10**11)", "2"))
+    assert reason is not None and "changes the margin at {'t': '2'}" in reason
+
+
+def test_equality_case_window_ignores_a_declared_precision() -> None:
+    # The maps declare 50 digits but move t by 10^-15, so the margin comes
+    # back as 1e-30. The window takes the original sample's 30 digits
+    # (10^-20), not the 50 the reformulation declares (10^-40).
+    source = (
+        nudged("Fraction(1, 10**15)", "2")
+        .replace("precision_digits=x.precision_digits", "precision_digits=50")
+        .replace("precision_digits=y.precision_digits", "precision_digits=50")
     )
-    assert not check.accepted
-    assert check.reason is not None and "changes the margin" in check.reason
+    assert window_check(source) is None
 
 
-def test_equality_case_floor_is_narrow() -> None:
-    # A shift of 10^-9 gives a margin of 10^-18 against 0: outside the 10^-20
-    # window at 30 digits, so the round trip changes the margin.
-    check = check_reformulation(nudged(9), LocalEvaluator(Touching()), random.Random(0), n=40)
-    assert not check.accepted
-    assert check.reason is not None and "changes the margin" in check.reason
+def test_equality_case_window_is_not_widened_by_the_new_sampler() -> None:
+    # The reformulation samples at 20 digits, where the window would be
+    # 10^-10, and only there does its map back move t by 10^-6. Margins of
+    # 1e-12 and 4e-12 are judged at the original sampler's 30 digits.
+    source = nudged("(Fraction(1, 10**6) if y.precision_digits == 20 else 0)", "2").replace(
+        "str(2)}, precision_digits=30)", "str(2)}, precision_digits=20)"
+    )
+    assert "precision_digits=20" in source
+    reason = window_check(source)
+    assert reason is not None and "changes the margin" in reason
 
 
 def test_bad_reformulation_is_not_attacked(store: RecordStore, ledger: Ledger) -> None:
