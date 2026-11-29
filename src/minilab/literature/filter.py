@@ -46,15 +46,19 @@ record's status, and the notes name the match that could not be confirmed.
 A search that finds nothing is retried with shorter queries (bead
 minilab-43f1e0). An arXiv query of several phrases that finds no papers is
 sent again once for each of its phrases alone. If every MathOverflow query
-finds nothing, each arXiv phrase is sent to MathOverflow alone. Each source
-gets at most `MAX_RETRIES` retries, and no query is sent twice. A source that
-counts and still has no hits is named in `empty`, in the stage data
-(`empty_sources`), and in the notes. It does not change the status, so
-`not_found` may rest on an empty search, and the notes say so.
+finds nothing, each arXiv phrase, cleaned of arXiv syntax, is sent to
+MathOverflow alone. Each source gets at most `MAX_RETRIES` retries, and no
+query is sent twice, ignoring case. A source that counts, was searched, and
+has no hits is named in `empty`, in the stage data (`empty_sources`), and in
+the notes. It does not change the status, so `not_found` may rest on an empty
+search, and the notes say so. If such a source had any query fail, it is
+`unchecked` instead: the failed query might have found the result.
 
 The candidate limits take the hits of specific queries first: a query with
 fewer hits is more specific, so all its hits come before those of a query
-with more. Queries with as many hits as each other take turns. This keeps a
+with more. On MathOverflow only a query's questions are counted, since one
+question may bring many answers. Queries with as many hits as each other take
+turns. A broad query's hits may then not be shown at all. This keeps a
 broad retry such as "heat semigroup" from pushing out the few papers that a
 rare phrase found.
 
@@ -74,7 +78,7 @@ from typing import Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from minilab.ledger import Ledger
-from minilab.literature.arxiv import Paper, arxiv_query, search_arxiv
+from minilab.literature.arxiv import Paper, arxiv_query, clean_phrase, search_arxiv
 from minilab.literature.http import LiteratureHttp, SourceUnavailable, default_client
 from minilab.literature.loogle import Hit, QueryRejected, search_exact, search_loogle
 from minilab.literature.mathoverflow import Post, search_mathoverflow
@@ -476,14 +480,18 @@ def _counts(source: SourceName, before: date | None) -> bool:
 # --- the check ---
 
 
-def _specific_first(lists: list[list[str]]) -> list[str]:
-    """Every key once: lists with fewer keys first, lists of equal length in turn."""
+def _specific_first(lists: list[list[str]], counted: str = "") -> list[str]:
+    """Every key once: lists with fewer keys first, lists of the same size in turn.
+
+    A list's size counts only its keys that start with `counted`.
+    """
+    sizes = [sum(k.startswith(counted) for k in keys) for keys in lists]
     order: list[str] = []
-    for size in sorted({len(keys) for keys in lists}):
-        group = [keys for keys in lists if len(keys) == size]
-        for i in range(size):
+    for size in sorted(set(sizes)):
+        group = [keys for keys, n in zip(lists, sizes, strict=True) if n == size]
+        for i in range(max(len(keys) for keys in group)):
             for keys in group:
-                if keys[i] not in order:
+                if i < len(keys) and keys[i] not in order:
                     order.append(keys[i])
     return order
 
@@ -549,7 +557,7 @@ class _Search:
         self._note("mathoverflow", query, "ok", detail, hits=keys)
 
     def _sent(self, source: SourceName) -> set[str]:
-        return {q.query for q in self.log if q.source == source}
+        return {q.query.casefold() for q in self.log if q.source == source}
 
     def retry_arxiv(self, queries: list[list[str]]) -> None:
         """Send each phrase of a query that found no papers alone, as the module describes."""
@@ -563,7 +571,7 @@ class _Search:
                 continue
             for phrase in phrases:
                 alone = arxiv_query([phrase])
-                if not alone or alone in self._sent("arxiv"):
+                if not alone or alone.casefold() in self._sent("arxiv"):
                     continue
                 if retries == MAX_RETRIES:
                     return
@@ -576,8 +584,8 @@ class _Search:
         if not any(q.outcome == "ok" for q in logs) or any(q.hits for q in logs):
             return
         retries = 0
-        for phrase in (" ".join(p.split()) for phrases in arxiv for p in phrases):
-            if not phrase or phrase in self._sent("mathoverflow"):
+        for phrase in (clean_phrase(p) for phrases in arxiv for p in phrases):
+            if not phrase or phrase.casefold() in self._sent("mathoverflow"):
                 continue
             if retries == MAX_RETRIES:
                 return
@@ -585,12 +593,13 @@ class _Search:
             self.mathoverflow(phrase, "retry: the MathOverflow queries found nothing")
 
     def empty(self, before: date | None) -> list[SourceName]:
-        """Sources that count and were searched, but found nothing."""
+        """Sources that count and were checked, but found nothing."""
+        sources = self.sources()
         return [
             s
             for s in SOURCES
             if _counts(s, before)
-            and any(q.source == s and q.outcome == "ok" for q in self.log)
+            and sources[s] == "checked"
             and not any(q.source == s and q.hits for q in self.log)
         ]
 
@@ -626,16 +635,21 @@ class _Search:
         self._note("mathlib", query, "ok", hits=keys)
 
     def sources(self) -> dict[SourceName, SourceState]:
-        return {
-            s: "checked"
-            if any(q.source == s and q.outcome == "ok" for q in self.log)
-            else "unchecked"
-            for s in SOURCES
-        }
+        """A source is checked if a query to it worked, unless it found nothing and one failed."""
+        states: dict[SourceName, SourceState] = {}
+        for s in SOURCES:
+            logs = [q for q in self.log if q.source == s]
+            worked = any(q.outcome == "ok" for q in logs)
+            failed = any(q.outcome == "unavailable" for q in logs)
+            found = any(q.hits for q in logs)
+            states[s] = "checked" if worked and (found or not failed) else "unchecked"
+        return states
 
     def _ordered(self, source: SourceName) -> list[str]:
-        """The source's hits in `_specific_first` order."""
-        return _specific_first([q.hits for q in self.log if q.source == source and q.hits])
+        """The source's hits in `_specific_first` order; MathOverflow counts questions only."""
+        counted = "mathoverflow:q" if source == "mathoverflow" else ""
+        lists = [q.hits for q in self.log if q.source == source and q.hits]
+        return _specific_first(lists, counted)
 
     def candidates(self) -> list[Candidate]:
         exact = [h for h in self.hits.values() if h.via == "exact?"]
@@ -793,10 +807,9 @@ def literature_check(
     else:
         status = "not_found"
     if empty:
-        notes.append(
-            "No hits from " + ", ".join(empty) + ", even after the shorter retries. A not_found "
-            "status rests on an empty search there."
-        )
+        notes.append("No hits from " + ", ".join(empty) + ".")
+        if status == "not_found":
+            notes.append("This not_found status rests on an empty search there.")
     return LiteratureOutput(
         status=status,
         before=before,

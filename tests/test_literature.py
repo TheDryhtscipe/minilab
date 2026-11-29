@@ -1081,7 +1081,7 @@ def narrow_routes(*, arxiv_finds: bool, mo_finds: bool) -> dict[tuple[str, str],
 
     def arxiv(request: httpx.Request) -> httpx.Response:
         query = request.url.params["search_query"]
-        alone = query.startswith('(all:"semi-log-convexity")')
+        alone = query.split(") AND submittedDate")[0].lstrip("(") == 'all:"semi-log-convexity"'
         return httpx.Response(200, content=atom_feed("1410", 3 if alone and arxiv_finds else 0))
 
     def mo_search(request: httpx.Request) -> httpx.Response:
@@ -1217,3 +1217,132 @@ def test_mathoverflow_posts_of_specific_queries_come_first(
     shown = [c.key for c in out.candidates if c.source == "mathoverflow"]
     assert shown[0] == "mathoverflow:q7"
     assert len(shown) == lit_filter.MAX_QUESTIONS
+
+
+# --- review fixes: zero-hit searches ---
+
+
+def test_empty_source_with_a_failed_retry_is_unchecked(store: RecordStore, tmp_path: Path) -> None:
+    """An outage is never "not found": the failed retry might have found the result."""
+
+    def arxiv(request: httpx.Request) -> httpx.Response:
+        if " AND " in request.url.params["search_query"].split(") AND submittedDate")[0]:
+            return httpx.Response(200, content=atom_feed("x", 0))
+        return httpx.Response(503, text="down")
+
+    routes = narrow_routes(arxiv_finds=False, mo_finds=True)
+    routes[("export.arxiv.org", "/api/query")] = arxiv
+    out, _, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=NARROW_QUERIES)
+    assert out.sources["arxiv"] == "unchecked"
+    assert out.status == "unchecked"
+    assert "arxiv" not in out.empty
+
+
+def test_mathlib_under_a_cap_is_never_flagged_empty(store: RecordStore, tmp_path: Path) -> None:
+    routes = narrow_routes(arxiv_finds=True, mo_finds=True)
+    routes[("loogle.lean-lang.org", "/json")] = lambda r: httpx.Response(200, json={"hits": []})
+    out, _, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=NARROW_QUERIES)
+    assert out.empty == []
+    out, _, _ = run_check(
+        RecordStore(tmp_path / "nocap"),
+        NOTHING_CLOSE,
+        tmp_path,
+        routes=routes,
+        queries=NARROW_QUERIES,
+        before=None,
+    )
+    assert out.empty == ["mathlib"]
+    assert "No hits from mathlib" in out.notes
+
+
+def test_mathoverflow_retries_are_capped_cleaned_and_distinct(
+    store: RecordStore, tmp_path: Path
+) -> None:
+    sent: list[str] = []
+
+    def mo_search(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.params["q"])
+        return httpx.Response(200, json={"items": []})
+
+    routes = mo_routes([], [])
+    routes[("api.stackexchange.com", "/2.3/search/advanced")] = mo_search
+    # read_queries keeps MAX_QUERIES arXiv queries: 7 distinct new phrases, 2 case duplicates.
+    phrases = [['f(x) "AND" g', "Heat Semigroup", "heat  semigroup"], ["q1", "q2", "q3"]]
+    phrases += [["r1", "r2", "r3"]]
+    queries = json.dumps({"arxiv": phrases, "mathoverflow": ["Heat semigroup"], "loogle": ["y"]})
+    run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=queries)
+    assert sent[0] == "Heat semigroup"
+    retries = sent[1:]
+    assert len(retries) == lit_filter.MAX_RETRIES
+    assert retries[0] == "f x AND g"
+    assert "Heat Semigroup" not in retries and "heat semigroup" not in retries
+    assert len({r.casefold() for r in sent}) == len(sent)
+
+
+def test_arxiv_retries_ignore_case_duplicates(store: RecordStore, tmp_path: Path) -> None:
+    routes = narrow_routes(arxiv_finds=False, mo_finds=True)
+    queries = json.dumps(
+        {
+            "arxiv": [["Heat Semigroup", "x"], ["heat semigroup", "y"]],
+            "mathoverflow": ["m"],
+            "loogle": ["l"],
+        }
+    )
+    _, net, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=queries)
+    sent = [e.split(") AND submittedDate")[0].casefold() for e in arxiv_expressions(net)]
+    assert len(sent) == 2 + 3
+    assert len(set(sent)) == len(sent)
+
+
+def test_no_mathoverflow_retry_when_every_query_failed(store: RecordStore, tmp_path: Path) -> None:
+    routes = narrow_routes(arxiv_finds=True, mo_finds=True)
+    routes[("api.stackexchange.com", "/2.3/search/advanced")] = down
+    out, net, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=NARROW_QUERIES)
+    mo = [r for r in net.requests if r.url.host == "api.stackexchange.com"]
+    assert len(mo) == 1
+    assert out.status == "unchecked"
+
+
+def test_mathoverflow_specificity_counts_questions_not_answers(
+    store: RecordStore, tmp_path: Path
+) -> None:
+    def mo_search(request: httpx.Request) -> httpx.Response:
+        if request.url.params["q"] == "precise":
+            return httpx.Response(200, json={"items": [question(7)]})
+        return httpx.Response(200, json={"items": [question(100 + i) for i in range(10)]})
+
+    def mo_answers(request: httpx.Request) -> httpx.Response:
+        if "/questions/7/" in request.url.path:
+            return httpx.Response(
+                200, json={"items": [answer(700 + i, 7, f"<p>A {i}</p>") for i in range(12)]}
+            )
+        return httpx.Response(200, json={"items": []})
+
+    routes = mo_routes([], [])
+    routes[("api.stackexchange.com", "/2.3/search/advanced")] = mo_search
+    routes[("api.stackexchange.com", "/2.3/questions/")] = mo_answers
+    queries = json.dumps({"arxiv": [["a"]], "mathoverflow": ["broad", "precise"], "loogle": ["y"]})
+    out, _, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=queries)
+    shown = [c.key for c in out.candidates if c.source == "mathoverflow"]
+    assert "mathoverflow:q7" in shown
+
+
+def test_known_status_has_no_not_found_note(store: RecordStore, tmp_path: Path) -> None:
+    routes = healthy_routes()
+    routes[("api.stackexchange.com", "/2.3/search/advanced")] = lambda r: httpx.Response(
+        200, json={"items": []}
+    )
+    out, _, _ = run_check(store, judge("arxiv:2306.02435", "same", QUOTE), tmp_path, routes=routes)
+    assert out.status == "known"
+    assert out.empty == ["mathoverflow"]
+    assert "No hits from mathoverflow" in out.notes
+    assert "not_found" not in out.notes
+
+
+def test_not_found_note_names_the_empty_sources(store: RecordStore, tmp_path: Path) -> None:
+    routes = narrow_routes(arxiv_finds=True, mo_finds=False)
+    out, _, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=NARROW_QUERIES)
+    assert out.status == "not_found"
+    assert out.empty == ["mathoverflow"]
+    assert "No hits from mathoverflow" in out.notes
+    assert "not_found" in out.notes
