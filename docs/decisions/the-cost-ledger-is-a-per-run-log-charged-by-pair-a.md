@@ -4,7 +4,7 @@ title: The cost ledger is a per-run log charged by pair and stage
 type: decision
 scope: internal
 created_at: '2026-11-24T16:53:02.062400Z'
-updated_at: '2026-11-25T00:36:54.758380Z'
+updated_at: '2026-11-28T11:22:18.434322Z'
 ---
 
 # The cost ledger is a per-run log charged by pair and stage
@@ -42,7 +42,11 @@ Records are frozen, and the record store only appends stage output. Writing cost
 - `pair_spend` counts every charge and every open reservation. A reservation that a crash left open keeps counting as spend. The cost report and `costs` count it as an estimated input charge with no duration.
 - The model adapter reserves the prompt's token estimate plus `Budget.reserve_output_tokens` (32,000 by default). It refuses a call once the pair's spend is at or over the budget. So a pair can overrun its budget by the last admitted call's tokens. Each call in flight with it adds what it spent beyond its own reservation. The user ruled for this bound on 25 Nov 2026 (bead minilab-294360).
 - A charge or release that settles a reservation is checked under the same exclusive lock as its append. So a reservation is settled at most once, even when several processes try at once. The reservation must still be open, and must be for the same pair, stage, family, and record.
-- A call that fails after its tool started is charged the output the tool reported. If the tool reported none, as on a timeout, the call is charged its output allowance, so a failed call never frees the output it reserved. A call stopped for printing more than `MAX_OUTPUT_BYTES` (16 MiB) is charged the output it printed, at 4 bytes per token.
+- A call that fails after its tool started is charged the output the tool reported. If the tool reported none, the output charge depends on how the call ended (bead minilab-9697fd, user rulings of 28 Nov 2026):
+  - The tool ended the call itself within `Budget.early_failure_s` (30 s) and printed something. The call is charged an estimate of its stdout, at 4 characters per token, and at most its output allowance. The tool ended the call itself if it exited with a code from 1 to 127, or exited 0 with output that does not parse. For ollama, it answered with an error status or a body that does not parse. A Codex call that answers 400 after 5 s costs a few dozen tokens, where it cost the whole 32,000.
+  - Otherwise, the call is charged its output allowance, so a failed call that may have spent more than it printed never frees the output it reserved. This covers a timeout, a kill by a signal, an exit code of 128 or more (a wrapper's report of a signal), an empty stdout, and a failure after 30 s. A later failure may have spent minutes reasoning without printing it.
+  - A call stopped for printing more than `MAX_OUTPUT_BYTES` (16 MiB) is charged the output it printed, at 4 bytes per token.
+- A charge has a `failed` field. It is true when the call started but no reply reached the run: the tool failed, or its reply was refused. An open reservation counts as failed. A ledger line written before the field existed loads as not failed. The cost report gives `failed_tokens`, and `minilab report` prints it as "of which failed calls". Failed tokens stay in the total and in the figures per reviewed survivor.
 - The pair lock is an exclusive `flock` for each pair. It holds only on one machine. `reserve` and `charge` do not take it, so nothing stops a caller that skips it. Taking a pair's lock while you hold it blocks forever.
 - Each append takes an exclusive `flock` on the ledger file, and each read takes a shared one. No reader or appender sees another process's half-written line.
 - A ledger line that does not parse, names another run's record, or was cut short by a crash makes every read fail with `CorruptLedger`. Appends after a cut-short line are refused. Nothing is skipped, because a skipped line would hide spend.

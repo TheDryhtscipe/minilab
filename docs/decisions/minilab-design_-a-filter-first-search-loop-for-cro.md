@@ -4,7 +4,7 @@ title: 'Minilab design: a filter-first search loop for cross-domain ML mathemati
 type: decision
 scope: internal
 created_at: '2026-11-24T01:06:00.969784Z'
-updated_at: '2026-11-24T01:19:53.972944Z'
+updated_at: '2026-11-29T11:22:14.152328Z'
 ---
 
 # Minilab design: a filter-first search loop for cross-domain ML mathematics
@@ -65,7 +65,7 @@ The lab has failed, even if it runs, if any of these happen:
 - **Location:** a git repo at `~/dev/sci/minilab`, with beads (prefix `minilab`) and DOCA. Memory goes in a new MuninnDB vault, `minilab`.
 - **Python:** managed with `uv`, fully typed, no `Any`, checked with a strict type checker.
 - **Lean:** a Lean project inside the repo, on the same toolchain as `crossconj` (`leanprover/lean4:v4.37.0-rc1`) and its mathlib version, so the built mathlib cache is reused.
-- **Model access:** subscriptions only. Claude through `claude -p`; Codex (GPT-6 Sol, Plus plan) through `codex exec`; Gemini (4 Neon, Pro plan) through Antigravity CLI, which has to be installed. Codex Plus has the tightest limits.
+- **Model access:** subscriptions only. Claude through `claude -p`; Codex (GPT-6 Sol, Plus plan) through `codex exec`. Codex Plus has the tightest limits. Gemini (4 Neon, through Antigravity CLI) is retired. Accounts are banned for running Antigravity CLI headless from another harness, so minilab never calls it (user decision, 29 November 2026; bead minilab-fb5ed0).
 - **Isolation:** every model call runs with no file tools, no web tools, and an empty working directory. The recipe for `claude -p` is in MuninnDB `common` (memory `01M3WPMQETWRFJQPDGFY0ZVBJG`): no `--bare`, `--tools ""`, `--setting-sources ""`, `--strict-mcp-config`, an empty cwd, and `ANTHROPIC_*` variables stripped.
 
 ## Domains
@@ -135,7 +135,7 @@ There are two modes:
 - **Plain:** one prompt asking for conjectures that link domain A and domain B.
 - **Structured:** three steps. *Elicit* the central objects, operations, and inequalities of each domain. *Abstract* them to their structure. *Cross* that structure into the other domain and state conjectures.
 
-Both modes run across the three families: Claude, Codex, and Gemini. Gemini only generates, because the user has seen a high hallucination rate from Neon. The filters catch what it gets wrong. Each conjecture must come with an explicit assumption list and a stated domain of validity, because the falsifier checks counterexamples against them.
+Both modes run on Claude only. Codex does not generate, so its tight limits go to checking (user decision, 29 November 2026, when Gemini was retired; bead minilab-fb5ed0). Each conjecture must come with an explicit assumption list and a stated domain of validity, because the falsifier checks counterexamples against them.
 
 Each conjecture must also come with a **finite family of test instances**: a finite-dimensional, computable version of the claim that the falsifier can search. For an asymptotic or infinite-dimensional claim this might be a discretisation, a fixed dimension, or a parametric family. A conjecture without one gets the status `untestable`. Untestable conjectures are kept on a separate list and never enter the human queue as survivors. This keeps untested claims out of the queue and out of the benchmark. (Agreed with the user.)
 
@@ -190,7 +190,7 @@ A model writes the conjecture in Lean, with its concepts as definitions. Then:
 
 ### 6. Triviality screen
 
-This screen runs before any prover budget is spent. It tries, each with a short time limit, `exact?`, `aesop`, `simp`, `positivity`, and `nlinarith`. (`polyrith` is left out: it calls an external service.) It also has the local weak model (`qwen3.5:4b` through ollama) attempt a Lean proof, which Lean checks. A checker model asks whether the statement is a few-line corollary of a named theorem, and the screen tests that by trying the corollary in Lean. A result proved here gets the status `trivial`.
+This screen runs before any prover budget is spent. It tries, each with a short time limit, `exact?`, `aesop`, `simp`, `positivity`, and `nlinarith`. (`polyrith` is left out: it calls an external service.) It also has the local weak model (`qwen3.5:4b` through ollama) attempt a Lean proof, which Lean checks. Then a frontier model makes proof attempts in the same way: Claude, else Codex (user decisions of 26 November 2026, decision doc-6yq; Gemini removed from the order on 29 November 2026). Lean checks each proof, and a match check confirms that the proved statement is the original. A checker model asks whether the statement is a few-line corollary of a named theorem, and the screen tests that by trying the corollary in Lean. A result proved here gets the status `trivial`.
 
 ### 7. Prover loop
 
@@ -250,7 +250,7 @@ The result, with queue sizes and costs, goes into a DOCA decision record.
 
 ## Cost ledger
 
-From the first run, each record and each run logs tokens by model family (from the tools' JSON output), wall-clock time per stage, and the user's review minutes. A report gives hours and tokens per human-reviewed survivor, and each family's share of the cost and of the survivors. This shows whether Gemini earns its place.
+From the first run, each record and each run logs tokens by model family (from the tools' JSON output), wall-clock time per stage, and the user's review minutes. A report gives hours and tokens per human-reviewed survivor, and each family's share of the cost and of the survivors.
 
 ## Validation against the pilot
 
@@ -274,11 +274,12 @@ The pilot has scripts and output logs, not records. The builder rebuilds these c
 - Conjectures without a finite family of test instances are `untestable` and never queued as survivors.
 - The benchmark decision rule above.
 - The hidden set comes from no more than 8 domain pairs, and each pair's budget covers every model call. Scale back if it costs too much.
+- Gemini is retired (29 November 2026, bead minilab-fb5ed0), because running Antigravity CLI headless from another harness gets accounts banned. No call may use it and no new run may list it. Saved manifests and records that name it still load. Claude is the only generator.
 
 ## Calls made in the design (the user may change these)
 
-- Gemini generates only and never checks.
-- Codex's tight limits go first to short checking calls, then to generation.
+- Gemini generates only and never checks. (User decision, 26 November 2026: Gemini may also make proof attempts in the triviality screen, and in no other role.) Superseded on 29 November 2026: Gemini is retired.
+- Codex's tight limits go first to short checking calls. Since 29 November 2026 Codex does not generate.
 - The local weak model is `qwen3.5:4b`.
 - `python-flint` and exact rationals in place of Sage.
 - Repo location `~/dev/sci/minilab` and vault `minilab`.
