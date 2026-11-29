@@ -26,6 +26,7 @@ from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, Role
 from minilab.models.backends import Backend, ModelReply, ModelUnavailable
 from minilab.records import (
+    ACTIVE_FAMILIES,
     Family,
     Provenance,
     Record,
@@ -124,7 +125,7 @@ def fakes(
 ) -> dict[Family, FakeBackend]:
     """One fake per family, all with `replies` unless `by_family` names that family."""
     chosen = by_family or {}
-    return {f: FakeBackend(f, chosen.get(f, replies)) for f in Family}
+    return {f: FakeBackend(f, chosen.get(f, replies)) for f in ACTIVE_FAMILIES}
 
 
 def lean_block(text: str) -> str:
@@ -150,7 +151,7 @@ def make_record(local: str = "a") -> Record:
         assumptions=["x is real"],
         domain_of_validity="the reals",
         instance_family="x in [-10, 10]",
-        provenance=Provenance(family=Family.gemini, model="m", prompt_hash="h"),
+        provenance=Provenance(family=Family.claude, model="m", prompt_hash="h"),
     )
 
 
@@ -159,7 +160,7 @@ def store(tmp_path: Path) -> RecordStore:
     return RecordStore(tmp_path)
 
 
-def make_ledger(store: RecordStore, families: tuple[Family, ...] = tuple(Family)) -> Ledger:
+def make_ledger(store: RecordStore, families: tuple[Family, ...] = ACTIVE_FAMILIES) -> Ledger:
     save_manifest(
         store.root,
         RunManifest(
@@ -197,7 +198,7 @@ def run_screen(
     store: RecordStore,
     source: str,
     backends: Mapping[Family, FakeBackend],
-    families: tuple[Family, ...] = tuple(Family),
+    families: tuple[Family, ...] = ACTIVE_FAMILIES,
 ) -> ScreenResult:
     """Screen `source`, formalised by Claude, in a run with `families`."""
     ledger = make_ledger(store, families)
@@ -365,23 +366,32 @@ def test_frontier_gets_three_attempts_with_feedback(store: RecordStore) -> None:
     assert [a.screen for a in result.attempts[len(TACTICS) :]] == ["frontier"] * 3
 
 
-def test_frontier_is_gemini_when_claude_is_not_in_the_run(store: RecordStore) -> None:
-    # Gemini comes before Codex, which keeps Codex's budget for checking.
-    backends = fakes({"prove": [lean_block(INDUCTION_PROOF)]})
-    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.codex, Family.gemini))
+def test_frontier_is_codex_when_claude_is_not_in_the_run(store: RecordStore) -> None:
+    # The local model fails its three attempts; with no Claude, Codex proves.
+    backends = fakes(
+        {"prove": [lean_block(INDUCTION_PROOF)]},
+        {Family.local: {"prove": [lean_block("simp")]}},
+    )
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.codex, Family.local))
     assert result.proved and result.proved_by == "frontier"
-    assert [f for f, _ in calls(backends, "prove")] == [Family.gemini]
-    assert "the frontier prover was gemini" in result.notes
+    assert [k for k, _ in backends[Family.local].prompts] == ["prove"] * 3
+    assert [k for k, _ in backends[Family.codex].prompts] == ["prove"]
+    assert backends[Family.claude].prompts == []
+    assert [a.screen for a in result.attempts[len(TACTICS) :]] == ["local"] * 3 + ["frontier"]
+    assert "the frontier prover was codex" in result.notes
 
 
-def test_gemini_gets_three_attempts_then_the_corollary_check_is_codex(
+def test_codex_gets_three_attempts_then_makes_the_corollary_check(
     store: RecordStore,
 ) -> None:
+    # Claude formalised, so Codex, the only other checker in the run, makes the
+    # corollary call after its own three proof attempts fail.
     backends = fakes({"prove": [lean_block("simp")], "corollary": [corollary_reply(False)]})
-    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.codex, Family.gemini))
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.codex,))
     assert not result.proved
-    assert [f for f, _ in calls(backends, "prove")] == [Family.gemini] * FRONTIER_ATTEMPTS
+    assert [f for f, _ in calls(backends, "prove")] == [Family.codex] * FRONTIER_ATTEMPTS
     assert [f for f, _ in calls(backends, "corollary")] == [Family.codex]
+    assert backends[Family.claude].prompts == []
 
 
 def test_frontier_is_codex_when_the_run_has_only_codex(store: RecordStore) -> None:
@@ -395,9 +405,7 @@ def test_frontier_is_codex_when_the_run_has_only_codex(store: RecordStore) -> No
     ("families", "prover"),
     [
         ((Family.claude, Family.codex, Family.local), Family.claude),
-        ((Family.codex, Family.gemini, Family.claude), Family.claude),
-        ((Family.codex, Family.gemini), Family.gemini),
-        ((Family.gemini, Family.local), Family.gemini),
+        ((Family.codex, Family.claude), Family.claude),
         ((Family.codex, Family.local), Family.codex),
         (("codex",), Family.codex),
         ((Family.local,), None),
@@ -413,14 +421,14 @@ def test_no_frontier_family_skips_its_attempts(store: RecordStore) -> None:
     result = run_screen(store, NEEDS_INDUCTION, backends, (Family.local,))
     assert not result.proved
     assert [f for f, _ in calls(backends, "prove")] == [Family.local] * 3
-    assert any("neither Claude, Gemini nor Codex" in note for note in result.notes)
+    assert any("neither Claude nor Codex" in note for note in result.notes)
 
 
 def test_proofs_are_screen_calls_and_the_corollary_check_is_not(
     store: RecordStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The adapter lets Gemini make `Role.screen` calls only, so the corollary
-    # check must use its own role.
+    # Proof attempts are `Role.screen` calls, which Lean checks; the corollary
+    # check is a checking call and uses its own role.
     seen: list[tuple[Family, Role, str]] = []
     real_call = triviality.call
 
@@ -449,10 +457,10 @@ def test_proofs_are_screen_calls_and_the_corollary_check_is_not(
 
     monkeypatch.setattr(triviality, "call", spy)
     backends = fakes({"prove": [lean_block("simp")], "corollary": [corollary_reply(False)]})
-    run_screen(store, NEEDS_INDUCTION, backends, (Family.codex, Family.gemini, Family.local))
+    run_screen(store, NEEDS_INDUCTION, backends, (Family.codex, Family.local))
     assert seen == (
         [(Family.local, Role.screen, "prove")] * LOCAL_ATTEMPTS
-        + [(Family.gemini, Role.screen, "prove")] * FRONTIER_ATTEMPTS
+        + [(Family.codex, Role.screen, "prove")] * FRONTIER_ATTEMPTS
         + [(Family.codex, Role.corollary, "corollary")]
     )
 
@@ -967,26 +975,4 @@ def test_s1_flagged_trivial(store: RecordStore) -> None:
 @pytest.mark.live
 def test_s8_flagged_trivial(store: RecordStore) -> None:
     results = _flag_runs(store, S8)
-    assert sum(r.proved for r in results) >= 2
-
-
-# Gemini as the frontier prover: a run without Claude (bead minilab-1e3a18).
-GEMINI_RUN = (Family.gemini, Family.codex)
-
-
-@pytest.mark.live
-def test_s1_flagged_trivial_with_gemini_proving(store: RecordStore) -> None:
-    results = _flag_runs(store, S1, families=GEMINI_RUN)
-    assert all("the frontier prover was gemini" in r.notes for r in results)
-    assert sum(r.proved for r in results) >= 2
-
-
-@pytest.mark.live
-@pytest.mark.xfail(
-    reason="2026-11-26: Gemini proved S8 in 0 of 3 screens (Claude 3 of 3); see doc-6yq",
-    strict=False,
-)
-def test_s8_flagged_trivial_with_gemini_proving(store: RecordStore) -> None:
-    results = _flag_runs(store, S8, families=GEMINI_RUN)
-    assert all("the frontier prover was gemini" in r.notes for r in results)
     assert sum(r.proved for r in results) >= 2

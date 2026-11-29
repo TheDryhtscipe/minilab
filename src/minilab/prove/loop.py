@@ -4,7 +4,7 @@ Build plan doc-5wh, Task 13; design doc-gmj, stage 7; bead minilab-880beb.
 
 `prove` asks the prover family for a proof of the formaliser's `conjecture`,
 and Lean checks every reply. The prover is Claude if the run has it, else
-Gemini, else Codex (`prover_family`, the triviality screen's order). Each
+Codex (`prover_family`, the triviality screen's order). Each
 retry is shown its last reply and why it was not accepted: Lean's errors, the
 reason the file was refused, or the audit's reasons.
 
@@ -37,7 +37,7 @@ statement with the original (`statement_mismatch`):
 - the original binders, in order and unchanged, with only hypotheses added
   (`added_binders`), and nothing else changed: a proof of a weaker
   statement. It goes through the hypothesis audit (`audit`), whose checker
-  is never the prover's family and never Gemini. If the audit rejects it, the
+  is never the prover's family. If the audit rejects it, the
   attempt is `audit_rejected` and the loop goes on. If the audit accepts it,
   the loop stops with a weakened proof, which is held for review;
 - anything else (a changed conclusion, definition, or binder, a dropped
@@ -180,7 +180,7 @@ class ProofResult(BaseModel):
 
 
 def prover_family(families: Iterable[Family | str]) -> Family | None:
-    """The family that writes proofs: Claude, else Gemini, else Codex, else None."""
+    """The family that writes proofs: Claude, else Codex, else None."""
     return frontier_prover(families)
 
 
@@ -373,7 +373,7 @@ def prove(
             attempts=[],
             tokens=0,
             stopped="no_prover",
-            notes=["the run has neither Claude, Gemini nor Codex, so nothing tried a proof"],
+            notes=["the run has neither Claude nor Codex, so nothing tried a proof"],
         )
     attempts: list[ProofAttempt] = []
     tokens = 0

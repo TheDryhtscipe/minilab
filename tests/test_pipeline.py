@@ -44,6 +44,7 @@ from minilab.pipeline import (
     start_run,
 )
 from minilab.records import (
+    ACTIVE_FAMILIES,
     Family,
     Provenance,
     Record,
@@ -58,7 +59,8 @@ from minilab.scheduler import Pair
 RUN = "run-1"
 PAIR: Pair = ("information-theory", "optimisation")
 OTHER: Pair = ("kernels", "probability")
-FAMILIES: tuple[Family, ...] = (Family.claude, Family.codex, Family.gemini, Family.local)
+THIRD: Pair = ("optimal-transport", "probability")
+FAMILIES: tuple[Family, ...] = ACTIVE_FAMILIES
 NOW = datetime(2026, 11, 27, 1, 0, tzinfo=UTC)
 
 COVERAGE: dict[str, JsonValue] = {
@@ -102,9 +104,13 @@ def out(**data: JsonValue) -> StageOutput:
 
 
 class FakeGenerator:
-    """Makes one record per call, whose statement names its outcome for the fake stages."""
+    """Makes one record per call, whose statement names its outcome for the fake stages.
 
-    def __init__(self, outcomes: Sequence[Outcome], fail_first: set[Family] | None = None) -> None:
+    Only Claude generates (`GENERATOR_FAMILIES`), so a test that needs several
+    records gives the run several pairs: one batch, and one record, per pair.
+    """
+
+    def __init__(self, outcomes: Sequence[Outcome], fail_first: set[Pair] | None = None) -> None:
         self.outcomes = list(outcomes)
         self.calls: list[tuple[Pair, Family, int, tuple[str, ...]]] = []
         self.fail_first = set(fail_first or set())
@@ -113,8 +119,8 @@ class FakeGenerator:
         self, pair: Pair, family: Family, n: int, earlier: Sequence[str], ctx: StageContext
     ) -> list[Record]:
         self.calls.append((pair, family, n, tuple(earlier)))
-        if family in self.fail_first:
-            self.fail_first.discard(family)
+        if pair in self.fail_first:
+            self.fail_first.discard(pair)
             raise ModelUnavailable(f"{family} hit its usage limit")
         if not self.outcomes:
             return []
@@ -252,12 +258,13 @@ def test_stage_order_matches_spec(tmp_path: Path) -> None:
         Stage.scorer,
         Stage.queue,
     )
-    store = start(tmp_path, manifest(families=(Family.claude, Family.codex)))
+    store = start(tmp_path, manifest(pairs=(PAIR, OTHER), families=(Family.claude, Family.codex)))
     stages = FakeStages()
     result = drive(
         store, RUN, runners=stages.runners(), generator=FakeGenerator(["survive", "proved"])
     )
     assert result.finished
+    assert len(store.list(RUN)) == 2
     for record in store.list(RUN):
         called = [stage for rid, stage in stages.calls if rid == record.id]
         assert called == list(RECORD_STAGES)
@@ -267,7 +274,9 @@ def test_stage_order_matches_spec(tmp_path: Path) -> None:
 
 
 def test_record_stops_at_first_final_status(tmp_path: Path) -> None:
-    store = start(tmp_path, manifest(families=(Family.claude, Family.codex, Family.gemini)))
+    store = start(
+        tmp_path, manifest(pairs=(PAIR, OTHER, THIRD), families=(Family.claude, Family.codex))
+    )
     stages = FakeStages()
     drive(
         store,
@@ -276,6 +285,7 @@ def test_record_stops_at_first_final_status(tmp_path: Path) -> None:
         generator=FakeGenerator(["kill", "known", "trivial"]),
     )
     by_outcome = {r.statement.removeprefix("outcome:"): r for r in store.list(RUN)}
+    assert set(by_outcome) == {"kill", "known", "trivial"}
     assert list(by_outcome["kill"].stages) == [Stage.generator, Stage.encoding, Stage.falsifier]
     assert by_outcome["known"].status is Status.known
     assert Stage.formaliser not in by_outcome["known"].stages
@@ -322,13 +332,13 @@ def test_next_stage() -> None:
 
 
 def test_run_resume_after_failure(tmp_path: Path) -> None:
-    families = (Family.claude, Family.codex, Family.gemini, Family.local)
-    store = start(tmp_path, manifest(families=families))
+    # Only Claude generates, so the run's three batches are Claude's, one per pair.
+    store = start(tmp_path, manifest(pairs=(PAIR, OTHER, THIRD), families=FAMILIES))
     stages = FakeStages()
-    generator = FakeGenerator(["survive", "proved", "survive"], fail_first={Family.gemini})
+    generator = FakeGenerator(["survive", "proved", "survive"], fail_first={THIRD})
     runners = stages.runners()
 
-    # Generation for Gemini fails (usage limit): the run stops before any stage runs.
+    # Generation for the third pair fails (usage limit): the run stops before any stage runs.
     first = drive(store, RUN, runners=runners, generator=generator)
     assert not first.finished
     assert first.stopped is not None and "usage limit" in first.stopped
@@ -337,8 +347,8 @@ def test_run_resume_after_failure(tmp_path: Path) -> None:
     assert stages.calls == []
 
     # On resume, the existing records run first; a model failure halfway
-    # through the second one's stages stops the run before Gemini's batch.
-    gemini_id = f"{RUN}.g-gemini-info-4"
+    # through the second one's stages stops the run before the third pair's batch.
+    third_id = f"{RUN}.g-claude-{THIRD[0][:4]}-4"
     stages.fail[(made[1].id, Stage.literature)] = ModelUnavailable("codex usage limit")
     second = drive(store, RUN, runners=runners, generator=generator)
     assert not second.finished
@@ -348,19 +358,19 @@ def test_run_resume_after_failure(tmp_path: Path) -> None:
     assert halted.status is Status.survived
     assert Stage.literature not in halted.stages
 
-    # A second resume finishes: Gemini's batch runs again, Claude's and Codex's
+    # A second resume finishes: the third pair's batch runs again, the first two
     # do not, and every stage of every record is written exactly once.
     third = drive(store, RUN, runners=runners, generator=generator)
     assert third.finished
-    assert [c[1] for c in generator.calls] == [
-        Family.claude,
-        Family.codex,
-        Family.gemini,
-        Family.gemini,
+    assert [(c[0], c[1]) for c in generator.calls] == [
+        (PAIR, Family.claude),
+        (OTHER, Family.claude),
+        (THIRD, Family.claude),
+        (THIRD, Family.claude),
     ]
     assert len(stages.written) == len(set(stages.written))
     records = store.list(RUN)
-    assert {r.id for r in records} == {made[0].id, made[1].id, gemini_id}
+    assert {r.id for r in records} == {made[0].id, made[1].id, third_id}
     for record in records:
         assert next_stage(record) is None
         assert [s for rid, s in stages.written if rid == record.id] == list(RECORD_STAGES)
@@ -398,7 +408,7 @@ def test_budget_exceeded_stops_only_that_pair(tmp_path: Path) -> None:
 def test_unchecked_literature_skips_the_record_and_goes_on(tmp_path: Path) -> None:
     from minilab.literature.filter import LiteratureOutput, LiteratureUnchecked
 
-    store = start(tmp_path, manifest(families=(Family.claude, Family.codex)))
+    store = start(tmp_path, manifest(pairs=(PAIR, OTHER), families=(Family.claude, Family.codex)))
     stages = FakeStages()
     generator = FakeGenerator(["survive", "survive"])
     drive(store, RUN, runners={}, generator=generator)
@@ -472,7 +482,7 @@ def test_run_lock_refuses_a_second_driver(tmp_path: Path) -> None:
 
 
 def test_blind_policy_makes_no_reads(tmp_path: Path) -> None:
-    m = manifest(families=(Family.claude, Family.codex))
+    m = manifest(pairs=(PAIR, OTHER), families=(Family.claude, Family.codex))
     store = start(tmp_path, m)
     spy = SpyTransport([{"id": "x", "content": memory_content("old.r1", "an old claim")}])
     memory = MemoryClient(m, spy)
@@ -590,7 +600,7 @@ def test_memory_outage_during_recall_stops_the_run(tmp_path: Path) -> None:
 
 
 def test_memory_sync_once_per_record_and_retried_after_outage(tmp_path: Path) -> None:
-    m = manifest(families=(Family.claude, Family.codex))
+    m = manifest(pairs=(PAIR, OTHER), families=(Family.claude, Family.codex))
     store = start(tmp_path, m)
     spy = SpyTransport()
     spy.down = True
@@ -613,12 +623,14 @@ def test_memory_sync_once_per_record_and_retried_after_outage(tmp_path: Path) ->
     # Two failed attempts on the first drive, then one write each.
     assert len(written) == 4
     ok = written[2:]
-    assert {str(a["op_id"]) for a in ok} == {f"minilab-record:{r.id}" for r in store.list(RUN)}
+    by_op = {f"minilab-record:{r.id}": r for r in store.list(RUN)}
+    assert {str(a["op_id"]) for a in ok} == set(by_op)
     for args in ok:
         assert args["upsert_mode"] is True
         tags = args["tags"]
         assert isinstance(tags, list)
-        assert "minilab-record" in tags and pair_tag(PAIR) in tags and f"run:{RUN}" in tags
+        pair = by_op[str(args["op_id"])].pair
+        assert "minilab-record" in tags and pair_tag(pair) in tags and f"run:{RUN}" in tags
         content = args["content"]
         assert isinstance(content, str) and f"Run: {RUN}" in content
 
@@ -627,7 +639,7 @@ def test_memory_sync_once_per_record_and_retried_after_outage(tmp_path: Path) ->
 
 
 ISOLATED: dict[str, dict[str, JsonValue]] = {
-    f.value: {"status": "isolated", "benchmark": True} for f in Family
+    f.value: {"status": "isolated", "benchmark": True} for f in ACTIVE_FAMILIES
 }
 
 
@@ -641,8 +653,8 @@ def test_benchmark_accepts_isolated_blind_capped_run() -> None:
 
 
 def test_benchmark_refuses_family_not_isolated() -> None:
-    isolation = {**ISOLATED, "gemini": {"status": "normal runs only", "benchmark": False}}
-    with pytest.raises(BenchmarkRefused, match="gemini"):
+    isolation = {**ISOLATED, "local": {"status": "normal runs only", "benchmark": False}}
+    with pytest.raises(BenchmarkRefused, match="local"):
         check_benchmark(benchmark_manifest(), isolation)
     missing = {k: v for k, v in ISOLATED.items() if k != "codex"}
     with pytest.raises(BenchmarkRefused, match="codex"):
@@ -752,7 +764,7 @@ def test_logged_batch_with_no_records_is_not_rerun(tmp_path: Path) -> None:
 
 
 def test_a_record_that_stopped_the_run_goes_last(tmp_path: Path) -> None:
-    store = start(tmp_path, manifest(families=(Family.claude, Family.codex)))
+    store = start(tmp_path, manifest(pairs=(PAIR, OTHER), families=(Family.claude, Family.codex)))
     stages = FakeStages()
     generator = FakeGenerator(["survive", "survive"])
     drive(store, RUN, runners={}, generator=generator)
@@ -790,7 +802,7 @@ def test_record_failures_skip_the_record(tmp_path: Path, error: str) -> None:
     from minilab import pipeline
 
     kind = next(k for k in pipeline.SKIP_RECORD if k.__name__ == error)
-    store = start(tmp_path, manifest(families=(Family.claude, Family.codex)))
+    store = start(tmp_path, manifest(pairs=(PAIR, OTHER), families=(Family.claude, Family.codex)))
     stages = FakeStages()
     generator = FakeGenerator(["survive", "survive"])
     drive(store, RUN, runners={}, generator=generator)
@@ -807,7 +819,7 @@ def test_tool_failures_stop_the_run(tmp_path: Path, error: str) -> None:
     from minilab import pipeline
 
     kind = next(k for k in pipeline.STOP_RUN if k.__name__ == error)
-    store = start(tmp_path, manifest(families=(Family.claude, Family.codex)))
+    store = start(tmp_path, manifest(pairs=(PAIR, OTHER), families=(Family.claude, Family.codex)))
     stages = FakeStages()
     generator = FakeGenerator(["survive", "survive"])
     drive(store, RUN, runners={}, generator=generator)
@@ -875,9 +887,9 @@ def test_benchmark_is_checked_again_on_resume(tmp_path: Path) -> None:
     try:
         pipeline.load_isolation = lambda: {  # type: ignore[assignment]
             **ISOLATED,
-            "gemini": {"status": "normal runs only", "benchmark": False},
+            "local": {"status": "normal runs only", "benchmark": False},
         }
-        with pytest.raises(BenchmarkRefused, match="gemini"):
+        with pytest.raises(BenchmarkRefused, match="local"):
             drive(store, RUN, runners={}, generator=FakeGenerator([]))
     finally:
         pipeline.load_isolation = pipeline_isolation

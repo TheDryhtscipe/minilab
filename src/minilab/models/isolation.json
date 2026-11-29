@@ -12,9 +12,9 @@
     "version": "codex-cli 0.172.0"
   },
   "gemini": {
-    "benchmark": true,
+    "benchmark": false,
     "probe": "runs/probes/2026-11-25.json",
-    "status": "isolated",
+    "status": "retired",
     "version": "1.5.16"
   },
   "local": {

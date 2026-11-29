@@ -5,7 +5,7 @@ writes a run's manifest and driver settings. `drive` then does the work, and
 can be called again (`minilab resume`) to continue after any stop:
 
 1. **Generate.** For each pair in the manifest and each generating family
-   in it (Claude, Codex, Gemini; not the local model), it asks for
+   in it (only Claude; see `GENERATOR_FAMILIES`), it asks for
    `conjectures_per_family` conjectures, once. A batch counts as done when
    it is logged in `runs/<run_id>/driver/generated.jsonl`, or when a record
    from it exists (a crash between storing records and logging the batch
@@ -80,6 +80,7 @@ from minilab.prove.loop import run_prover_stage
 from minilab.queue import queue_items
 from minilab.records import (
     FINAL_STATUSES,
+    RETIRED_FAMILIES,
     Family,
     Record,
     RecordStore,
@@ -370,8 +371,11 @@ def start_run(store: RecordStore, manifest: RunManifest, settings: DriverSetting
     A benchmark run is checked first (`check_benchmark`); a refused run
     leaves nothing on disk. The settings are written before the manifest,
     so a run with a manifest always has its settings. Raise `ManifestExists`
-    if the run already exists.
+    if the run already exists, and `ValueError` if it lists a retired family.
     """
+    retired = sorted(f.value for f in manifest.families if f in RETIRED_FAMILIES)
+    if retired:
+        raise ValueError(f"retired, so a new run may not use it: {', '.join(retired)}")
     if settings.benchmark:
         check_benchmark(manifest)
     if manifest_path(store.root, manifest.run_id).exists():

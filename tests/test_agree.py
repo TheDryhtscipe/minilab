@@ -31,6 +31,7 @@ from minilab.encoding.prompts import encoding_prompt, extract_source, parse_stat
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, ModelReply
 from minilab.records import (
+    ACTIVE_FAMILIES,
     Family,
     Provenance,
     Record,
@@ -173,12 +174,16 @@ def backends(
     return {
         Family.claude: FakeBackend(Family.claude, answer(claude)),
         Family.codex: FakeBackend(Family.codex, answer(codex)),
-        Family.gemini: FakeBackend(Family.gemini, lambda prompt: sharper),
         Family.local: FakeBackend(Family.local, answer(GOOD)),
     }
 
 
-def make_record(local: str = "a", author: Family = Family.gemini) -> Record:
+def sharpen_calls(fakes: Mapping[Family, FakeBackend]) -> list[str]:
+    """The prompts that asked the generator (Claude) for a sharper statement."""
+    return [p for p in fakes[Family.claude].prompts if not is_encoding_prompt(p)]
+
+
+def make_record(local: str = "a", author: Family = Family.claude) -> Record:
     return Record(
         id=f"{RUN}.{local}",
         run_id=RUN,
@@ -210,8 +215,8 @@ def ledger(store: RecordStore) -> Ledger:
             memory_before=None,
             literature_before=None,
             budget_tokens_per_pair=1_000_000,
-            families=tuple(Family),
-            models=default_models(tuple(Family)),
+            families=ACTIVE_FAMILIES,
+            models=default_models(ACTIVE_FAMILIES),
             started=datetime(2026, 11, 25, 12, 0, tzinfo=UTC),
         ),
     )
@@ -480,7 +485,7 @@ def test_parse_statement_reads_a_fenced_reply() -> None:
 
 
 @pytest.mark.parametrize("author", [Family.gemini, Family.claude, Family.codex])
-def test_encoders_are_two_families_never_gemini(
+def test_encoders_are_claude_and_codex(
     store: RecordStore, ledger: Ledger, author: Family
 ) -> None:
     record = make_record(author=author)
@@ -491,7 +496,6 @@ def test_encoders_are_two_families_never_gemini(
     by_family = {a.family: a, b.family: b}
     assert by_family[Family.claude].source.strip() == GOOD.strip()
     assert by_family[Family.codex].source.strip() == OFF.strip()
-    assert fakes[Family.gemini].prompts == []
     # Neither encoder sees the other's output: both get the same prompt, from the record.
     assert fakes[Family.claude].prompts == fakes[Family.codex].prompts == [encoding_prompt(record)]
 
@@ -529,7 +533,7 @@ def test_broken_encoding_is_asked_for_once_more(store: RecordStore, ledger: Ledg
     retry = fakes[Family.codex].prompts[1]
     assert "failed a check" in retry and "forbidden import" in retry
     assert len(fakes[Family.claude].prompts) == 1
-    assert fakes[Family.gemini].prompts == []
+    assert sharpen_calls(fakes) == []
 
 
 def test_encoding_broken_twice_gives_ambiguous(store: RecordStore, ledger: Ledger) -> None:
@@ -549,12 +553,12 @@ def test_disagreeing_encodings_give_ambiguous(store: RecordStore, ledger: Ledger
     assert store.load(f"{RUN}.a").status is Status.ambiguous
     # A disagreement is not a broken encoding: no family is asked again.
     assert len(fakes[Family.codex].prompts) == 1
-    # The generator family (Gemini here) was asked for a sharper statement.
-    assert len(fakes[Family.gemini].prompts) == 1
+    # The generator family (Claude) was asked for a sharper statement.
+    assert len(sharpen_calls(fakes)) == 1
     assert result.child is not None and result.child == child_id(make_record())
     child = store.load(result.child)
     assert child.provenance.parents == [f"{RUN}.a"]
-    assert child.provenance.family is Family.gemini
+    assert child.provenance.family is Family.claude
     assert child.statement == SHARPER["statement"]
     assert child.status is Status.proposed
     assert Stage.encoding not in child.stages
@@ -573,7 +577,7 @@ def test_ambiguous_rounds_end_in_abandoned(store: RecordStore, ledger: Ledger) -
         record_id = result.child
     assert statuses == [Status.ambiguous, Status.ambiguous, Status.abandoned]
     # Two sharpen calls, none after the last round.
-    assert len(fakes[Family.gemini].prompts) == 2
+    assert len(sharpen_calls(fakes)) == 2
 
 
 def test_unreadable_sharpening_is_abandoned_after_two_attempts(
@@ -585,7 +589,7 @@ def test_unreadable_sharpening_is_abandoned_after_two_attempts(
     assert result.child is None
     assert result.status is Status.abandoned
     assert store.load(f"{RUN}.a").status is Status.abandoned
-    assert len(fakes[Family.gemini].prompts) == 2
+    assert len(sharpen_calls(fakes)) == 2
 
 
 def test_make_child_is_safe_to_repeat(store: RecordStore, ledger: Ledger) -> None:
@@ -618,7 +622,7 @@ def test_broken_sandbox_leaves_the_record_unchanged(
         run_encoding_stage(f"{RUN}.a", ledger=ledger, budget=BUDGET, backends=fakes, n=10)
     record = store.load(f"{RUN}.a")
     assert record.status is Status.proposed and Stage.encoding not in record.stages
-    assert fakes[Family.gemini].prompts == []
+    assert sharpen_calls(fakes) == []
 
 
 def test_stage_refuses_a_record_that_is_not_proposed(store: RecordStore, ledger: Ledger) -> None:

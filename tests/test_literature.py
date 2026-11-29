@@ -41,7 +41,7 @@ from minilab.literature.mathoverflow import search_mathoverflow
 from minilab.literature.pdf import PdfUnavailable, pdf_text
 from minilab.models.adapter import Budget
 from minilab.models.backends import ModelReply
-from minilab.records import Family, Provenance, Record, RecordStore, Stage, Status
+from minilab.records import ACTIVE_FAMILIES, Family, Provenance, Record, RecordStore, Stage, Status
 from minilab.run import DEFAULT_MODELS, MemoryPolicy, RunManifest, default_models, save_manifest
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -363,7 +363,7 @@ def judge(key: str, closeness: str, quote: str) -> str:
 
 
 def backends(judge_reply: str) -> dict[Family, FakeBackend]:
-    return {f: FakeBackend(f, QUERIES, judge_reply) for f in Family}
+    return {f: FakeBackend(f, QUERIES, judge_reply) for f in ACTIVE_FAMILIES}
 
 
 def make_record(local: str = "a", status: Status = Status.survived) -> Record:
@@ -404,8 +404,8 @@ def make_ledger(store: RecordStore, before: date | None) -> Ledger:
             memory_before=None,
             literature_before=before,
             budget_tokens_per_pair=1_000_000,
-            families=tuple(Family),
-            models=default_models(tuple(Family)),
+            families=ACTIVE_FAMILIES,
+            models=default_models(ACTIVE_FAMILIES),
             started=datetime(2026, 11, 25, 12, 0, tzinfo=UTC),
         ),
     )
