@@ -166,6 +166,32 @@ class Line:
         return Instance(values={"t": str(rng.randint(1, 100))}, precision_digits=30)
 
 
+class Touching:
+    """Over t in [0, 5], sampled at integers up to 4: margin (t - 2)^2, zero at t = 2."""
+
+    def __init__(self, digits: int = 30) -> None:
+        self.digits = digits
+
+    def exact_margin(self, x: Instance) -> Fraction:
+        return (scalar(x, "t") - 2) ** 2
+
+    def margin(self, x: Instance) -> mpmath.mpf:
+        value = self.exact_margin(x)
+        return mpmath.mpf(value.numerator) / value.denominator
+
+    def assumptions(self, x: Instance) -> list[bool]:
+        return [True]
+
+    def in_domain(self, x: Instance) -> bool:
+        return 0 <= scalar(x, "t") <= 5
+
+    def near_degenerate(self, x: Instance) -> bool:
+        return False
+
+    def sample(self, rng: random.Random) -> Instance:
+        return Instance(values={"t": str(rng.randint(0, 4))}, precision_digits=self.digits)
+
+
 def no_search(starts: int = 8) -> SearchBudget:
     return SearchBudget(starts=starts, local_evaluations=0, boundary_rays=0)
 
@@ -535,6 +561,36 @@ def test_bad_reformulation_rejected() -> None:
 def test_good_reformulation_accepted() -> None:
     check = check_reformulation(HALVES, LocalEvaluator(Integers()), random.Random(0), n=40)
     assert check.accepted, check.reason
+
+
+def nudged(digits: int) -> str:
+    """A reformulation whose map back moves t by 10^-digits: rounding noise, or more."""
+    return reformulation("t", f"u + Fraction(1, 10**{digits})", "rng.randint(0, 4)")
+
+
+def test_reformulation_accepted_at_an_equality_case() -> None:
+    # At t = 2 the margin is 0, and after a round trip it is 10^-60 (or
+    # 4 * 10^-60 from the reformulation's own samples): rounding noise at 30
+    # digits, so the maps agree with the margin.
+    check = check_reformulation(nudged(30), LocalEvaluator(Touching()), random.Random(0), n=40)
+    assert check.accepted, check.reason
+
+
+def test_equality_case_floor_needs_twenty_digits() -> None:
+    # The same noise at 15 digits: below ZERO_MIN_DIGITS the floor does not apply.
+    check = check_reformulation(
+        nudged(30), LocalEvaluator(Touching(digits=15)), random.Random(0), n=40
+    )
+    assert not check.accepted
+    assert check.reason is not None and "changes the margin" in check.reason
+
+
+def test_equality_case_floor_is_narrow() -> None:
+    # A shift of 10^-9 gives a margin of 10^-18 against 0: outside the 10^-20
+    # window at 30 digits, so the round trip changes the margin.
+    check = check_reformulation(nudged(9), LocalEvaluator(Touching()), random.Random(0), n=40)
+    assert not check.accepted
+    assert check.reason is not None and "changes the margin" in check.reason
 
 
 def test_bad_reformulation_is_not_attacked(store: RecordStore, ledger: Ledger) -> None:
