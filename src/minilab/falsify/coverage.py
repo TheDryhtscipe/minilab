@@ -36,3 +36,5 @@ class CoverageReport(BaseModel):
     """Points found next to the edge of the domain."""
     local_evaluations: int = Field(default=0, ge=0)
     """Points the local optimiser asked for."""
+    capped: bool = False
+    """The falsifier's time cap stopped the search early."""

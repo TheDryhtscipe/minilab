@@ -32,6 +32,7 @@ boundary rays, and each round of the local runs are batched.
 import json
 import math
 import random
+import time
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -114,6 +115,22 @@ class SearchBudget(BaseModel):
     """The most candidates sent to the certifier."""
     digits: int = Field(default=30, ge=1, le=MAX_DIGITS)
     """The precision of a certificate, in decimal digits."""
+
+
+class Deadline:
+    """A wall-clock limit, started when it is made.
+
+    `clock` is `time.monotonic` except in tests.
+    """
+
+    def __init__(self, seconds: float, clock: Callable[[], float] = time.monotonic) -> None:
+        self.seconds = seconds
+        self._clock = clock
+        self._end = clock() + seconds
+
+    def passed(self) -> bool:
+        """Whether the limit has been reached."""
+        return self._clock() >= self._end
 
 
 # --- evaluating points ---
@@ -430,6 +447,8 @@ class SearchOutcome:
     local_evaluations: int
     budget: SearchBudget
     sample_failures: int
+    capped: bool = False
+    """The time cap stopped the search before its budget was spent."""
 
     def candidates(self) -> list[Evaluation]:
         """Valid points with a negative margin, lowest first, one per original point."""
@@ -449,10 +468,18 @@ class SearchOutcome:
 class _Tracker:
     """Evaluates points once each and keeps every evaluation."""
 
-    def __init__(self, evaluator: Evaluator) -> None:
+    def __init__(self, evaluator: Evaluator, deadline: Deadline | None = None) -> None:
         self.evaluator = evaluator
+        self.deadline = deadline
+        self.capped = False
         self.cache: dict[str, Evaluation] = {}
         self.order: list[Evaluation] = []
+
+    def time_left(self) -> bool:
+        """Whether the search may run another batch. Once it may not, `capped` is set."""
+        if self.deadline is not None and self.deadline.passed():
+            self.capped = True
+        return not self.capped
 
     def evaluate(self, points: Sequence[Instance]) -> list[Evaluation]:
         keys = [_key(x) for x in points]
@@ -571,7 +598,7 @@ def _local(
         except StopIteration:
             continue
     asked = 0
-    while live:
+    while live and tracker.time_left():
         asked += len(live)
         built = [layout.build(v) for layout, _, v in live]
         scored = iter(tracker.evaluate([x for x in built if x is not None]))
@@ -629,7 +656,7 @@ def _boundary(
 
     Return the number of edge points found.
     """
-    if not bases or rays == 0:
+    if not bases or rays == 0 or not tracker.time_left():
         return 0
     lines: list[tuple[Layout, npt.NDArray[np.float64], npt.NDArray[np.float64]]] = []
     for _ in range(rays):
@@ -663,6 +690,8 @@ def _boundary(
             brackets[r] = (last_valid.get(r, 0.0), t)
     # Bisect every bracketed ray, one batch per step.
     for _ in range(BISECTIONS):
+        if not tracker.time_left():
+            break
         middles: list[tuple[int, float, Instance]] = []
         for r, (lo, hi) in brackets.items():
             layout, x0, direction = lines[r]
@@ -678,14 +707,27 @@ def _boundary(
     for r, (lo, _) in brackets.items():
         layout, x0, direction = lines[r]
         point = layout.build(x0 + lo * direction)
-        if point is not None and lo > 0 and tracker.evaluate([point])[0].valid:
+        if point is None or lo <= 0:
+            continue
+        if tracker.evaluate([point])[0].valid:
             found += 1
     return found
 
 
-def search(evaluator: Evaluator, budget: SearchBudget, rng: random.Random) -> SearchOutcome:
-    """Cold starts, local optimisation, and boundary rays, as the module describes."""
-    tracker = _Tracker(evaluator)
+def search(
+    evaluator: Evaluator,
+    budget: SearchBudget,
+    rng: random.Random,
+    deadline: Deadline | None = None,
+) -> SearchOutcome:
+    """Cold starts, local optimisation, and boundary rays, as the module describes.
+
+    With a `deadline`, the starts are always evaluated, and no batch after them
+    begins once the deadline has passed. The outcome is then `capped`. A batch
+    that began in time runs to its end, so the search can overrun the deadline
+    by one batch.
+    """
+    tracker = _Tracker(evaluator, deadline)
     seeds = [rng.getrandbits(63) for _ in range(budget.starts)]
     drawn = evaluator.sample(seeds)
     samples = [x for x in drawn if x is not None]
@@ -716,6 +758,7 @@ def search(evaluator: Evaluator, budget: SearchBudget, rng: random.Random) -> Se
         local_evaluations=asked,
         budget=budget,
         sample_failures=len(drawn) - len(samples),
+        capped=tracker.capped,
     )
 
 
@@ -762,6 +805,11 @@ def coverage_of(outcome: SearchOutcome) -> CoverageReport:
     for key in sorted(fixed - set(low)):
         parts.append(f"{key}: not numeric, held at sampled values")
         uncovered.append(f"{key} at values other than those sampled")
+    if outcome.capped:
+        uncovered.append(
+            "the search stopped at the falsifier's time cap, so local optimisation, "
+            "boundary rays, or both ended before the search budget was spent"
+        )
     if outcome.budget.local_evaluations == 0:
         uncovered.append("no local optimisation: only sampled and boundary points")
     if outcome.boundary_points == 0:
@@ -795,6 +843,7 @@ def coverage_of(outcome: SearchOutcome) -> CoverageReport:
         failed_evaluations=failed,
         boundary_points=outcome.boundary_points,
         local_evaluations=outcome.local_evaluations,
+        capped=outcome.capped,
     )
 
 
@@ -893,6 +942,8 @@ class AttackResult(BaseModel):
     rejected: list[str]
     """Why each candidate sent to the certifier was refused."""
     reformulations: list[ReformulationAttempt] = Field(default_factory=lambda: [])
+    reformulations_not_tried: int = Field(default=0, ge=0)
+    """Reformulations not asked for because the time cap had passed."""
 
     @model_validator(mode="after")
     def _kill_needs_acceptance(self) -> "AttackResult":
@@ -934,15 +985,17 @@ def attack(
     *,
     assumptions: int,
     certify: Certifier | None = None,
+    deadline: Deadline | None = None,
 ) -> AttackResult:
     """Search the encoding `make` builds for a violation, and certify the best candidates.
 
     `certify` decides each certificate; by default `check_certificate` on
     `make` alone, which trusts that one encoding. A kill in the pipeline needs
     `check_kill` with both encodings. `assumptions` is the record's number of
-    assumptions.
+    assumptions. A `deadline` caps the search as `search` says; candidates
+    found in time are still certified.
     """
-    outcome = search(evaluator_for(make), budget, rng)
+    outcome = search(evaluator_for(make), budget, rng, deadline)
     checker = certify or partial(check_certificate, make, assumptions=assumptions)
     candidates = outcome.candidates()
     cert, check, rejected = certify_candidates(make, candidates, checker, budget)

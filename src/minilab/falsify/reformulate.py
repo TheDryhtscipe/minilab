@@ -40,6 +40,7 @@ from minilab.encoding.sandbox import ALLOWED_MODULES, DEFAULT_TIMEOUT_S, Method
 from minilab.falsify.search import (
     AttackResult,
     Certifier,
+    Deadline,
     Evaluation,
     Evaluator,
     ReformulationAttempt,
@@ -300,6 +301,7 @@ def reformulate_and_attack(
     original_source: str | None = None,
     hint: str | None = None,
     timeout_s: float = DEFAULT_TIMEOUT_S,
+    deadline: Deadline | None = None,
 ) -> AttackResult:
     """Attack `make` directly (unless `direct` is given), then through reformulations.
 
@@ -310,9 +312,20 @@ def reformulate_and_attack(
     coverage is the direct search's; each reformulation's is in its attempt.
     Raise NoChecker if no family may propose one, and model failures as `call`
     raises them.
+
+    With a `deadline`, each search is capped as `search` says. The deadline is
+    also checked before each reformulation is asked for, after its reply, and
+    after its maps pass their check; once it has passed, that reformulation and
+    the rest are not searched, and the result counts them in
+    `reformulations_not_tried`.
     """
     first = direct or attack(
-        make, search, rng, assumptions=len(record.assumptions), certify=certify
+        make,
+        search,
+        rng,
+        assumptions=len(record.assumptions),
+        certify=certify,
+        deadline=deadline,
     )
     if first.killed:
         return first
@@ -322,7 +335,11 @@ def reformulate_and_attack(
     attempts: list[ReformulationAttempt] = []
     rejected = list(first.rejected)
     candidates = first.candidates
-    for _ in range(max_reformulations):
+    not_tried = 0
+    for tried in range(max_reformulations):
+        if deadline is not None and deadline.passed():
+            not_tried = max_reformulations - tried
+            break
         prompt = reformulation_prompt(
             record, examples[0] if examples else None, original_source, attempts, hint
         )
@@ -336,6 +353,9 @@ def reformulate_and_attack(
             budget=budget,
             backends=backends,
         )
+        if deadline is not None and deadline.passed():
+            not_tried = max_reformulations - tried
+            break
         source = extract_source(reply.text)
         check = check_reformulation(source, original, rng, n=checks, timeout_s=timeout_s)
         if not check.accepted:
@@ -345,8 +365,11 @@ def reformulate_and_attack(
                 )
             )
             continue
+        if deadline is not None and deadline.passed():
+            not_tried = max_reformulations - tried
+            break
         evaluator = ReformulatedEvaluator(SandboxReformulation(source, timeout_s), original)
-        outcome = run_search(evaluator, search, rng)
+        outcome = run_search(evaluator, search, rng, deadline)
         found = outcome.candidates()
         candidates += len(found)
         cert, result, refused = certify_candidates(make, found, certify, search)
@@ -377,4 +400,5 @@ def reformulate_and_attack(
         candidates=candidates,
         rejected=rejected,
         reformulations=attempts,
+        reformulations_not_tried=not_tried,
     )
