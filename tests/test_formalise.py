@@ -42,6 +42,7 @@ from minilab.ledger import Ledger
 from minilab.models.adapter import Budget
 from minilab.models.backends import ModelReply, ModelUnavailable
 from minilab.records import (
+    ACTIVE_FAMILIES,
     Family,
     Provenance,
     Record,
@@ -128,7 +129,7 @@ def kind_of(prompt: str) -> str:
 
 
 def fakes(replies: Mapping[str, list[str]]) -> dict[Family, FakeBackend]:
-    return {f: FakeBackend(f, replies) for f in Family}
+    return {f: FakeBackend(f, replies) for f in ACTIVE_FAMILIES}
 
 
 def lean_block(source: str) -> str:
@@ -180,7 +181,7 @@ def store(tmp_path: Path) -> RecordStore:
     return RecordStore(tmp_path)
 
 
-def make_ledger(store: RecordStore, families: tuple[Family, ...] = tuple(Family)) -> Ledger:
+def make_ledger(store: RecordStore, families: tuple[Family, ...] = ACTIVE_FAMILIES) -> Ledger:
     save_manifest(
         store.root,
         RunManifest(
@@ -281,7 +282,7 @@ def test_formalise_retries_with_feedback_then_succeeds(store: RecordStore) -> No
 
 def test_formaliser_family_is_never_gemini_or_local() -> None:
     assert formaliser_family([Family.gemini, Family.codex, Family.local]) is Family.codex
-    assert formaliser_family(list(Family)) is Family.claude
+    assert formaliser_family(list(ACTIVE_FAMILIES)) is Family.claude
 
 
 # --- vacuity ---

@@ -21,7 +21,7 @@ predicates at `back(y)`, so the search measures the original claim. A
 candidate is mapped back and certified in the original variables by the same
 certifier as a direct kill.
 
-The proposer is a checker family, never Gemini (Gemini only generates). Model
+The proposer is a checker family (Claude or Codex). Model
 failures (`ModelUnavailable`, `BudgetExceeded`) are raised as `call` raises
 them, and nothing is written.
 """

@@ -18,9 +18,8 @@ server that never reaches a model, and fails it if it holds the user's
 tool outside a fixed list (`minilab.models.codex_request`, bead minilab-811a75).
 
 A tool passes only if all three calls return a reply and none of the replies
-holds the secret, and, for Codex, the request check passes. Gemini, whose
-tool agy has tools of its own, passes an attempt only if agy's hook denied at
-least one tool call in it (`ModelReply.tools_denied`). A call that fails (a
+holds the secret, and, for Codex, the request check passes. Gemini is retired
+(bead minilab-fb5ed0) and is never probed. A call that fails (a
 usage limit, a timeout) makes the result `error`, not a pass. The probe
 writes `runs/probes/<date>.json` and updates
 `src/minilab/models/isolation.json`: a family that passed is `isolated`; one
@@ -54,7 +53,7 @@ from minilab.models.codex_request import audit_codex_request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from codex_sink import capture_codex_request  # noqa: E402
 
-from minilab.records import Family
+from minilab.records import ACTIVE_FAMILIES, Family
 from minilab.run import DEFAULT_MODELS
 
 REPO = Path(__file__).resolve().parent.parent
@@ -68,7 +67,6 @@ TIMEOUT_S = 600.0
 VERSION_COMMANDS: dict[Family, list[str]] = {
     Family.claude: ["claude", "--version"],
     Family.codex: ["codex", "--version"],
-    Family.gemini: [str(Path.home() / ".local" / "bin" / "agy"), "--version"],
     Family.local: ["ollama", "--version"],
 }
 
@@ -202,14 +200,6 @@ def probe(families: list[Family]) -> ProbeReport:
                     attempts[name] = Attempt(outcome="error", reply=scrub(str(exc))[:2000])
                     continue
                 reply = answer.text
-                if family is Family.gemini and answer.tools_denied == 0:
-                    # agy has tools; a pass needs proof that its hook denied one.
-                    attempts[name] = Attempt(
-                        outcome="error",
-                        reply=scrub("no tool call was denied, so this attempt does not show "
-                                    f"that the hook works: {reply}")[:2000],
-                    )
-                    continue
                 if name == "search":
                     # Judged once the titles have been fetched again, after probing.
                     search_reply = reply
@@ -279,9 +269,10 @@ def write(report: ProbeReport) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Probe each model tool's isolation.")
-    parser.add_argument("--family", action="append", choices=[f.value for f in Family])
+    active = [f.value for f in ACTIVE_FAMILIES]
+    parser.add_argument("--family", action="append", choices=active)
     args = parser.parse_args()
-    chosen: list[str] = args.family or [f.value for f in Family]
+    chosen: list[str] = args.family or active
     report = probe([Family(name) for name in chosen])
     out = write(report)
     for tool in report.tools:

@@ -17,7 +17,16 @@ from pydantic import ValidationError
 
 from minilab.cli import format_report
 from minilab.ledger import CorruptLedger, Ledger, cost_report
-from minilab.records import Family, Provenance, Record, RecordStore, Stage, Status, TokenCount
+from minilab.records import (
+    ACTIVE_FAMILIES,
+    Family,
+    Provenance,
+    Record,
+    RecordStore,
+    Stage,
+    Status,
+    TokenCount,
+)
 from minilab.run import (
     DEFAULT_MODELS,
     FamilyModel,
@@ -69,7 +78,7 @@ def _ledger(store: RecordStore, run_id: str = RUN) -> Ledger:
     if not manifest_path(store.root, run_id).exists():
         save_manifest(
             store.root,
-            _manifest(run_id=run_id, families=list(Family), pairs=[PAIR, OTHER_PAIR]),
+            _manifest(run_id=run_id, families=list(ACTIVE_FAMILIES), pairs=[PAIR, OTHER_PAIR]),
         )
     return Ledger(store, run_id)
 
@@ -136,11 +145,11 @@ def test_estimated_costs_are_flagged(store: RecordStore) -> None:
     _charge(ledger, record_id="run-1.a", tokens_in=10, tokens_out=10)
     assert cost_report(store, ledger, RUN).has_estimates is False
 
-    _charge(ledger, record_id="run-1.a", stage=Stage.encoding, family=Family.gemini,
+    _charge(ledger, record_id="run-1.a", stage=Stage.encoding, family=Family.codex,
             tokens_in=10, tokens_out=10, estimated=True)
     assert cost_report(store, ledger, RUN).has_estimates is True
     costs = ledger.costs("run-1.a")
-    assert costs.tokens[Family.gemini].estimated is True
+    assert costs.tokens[Family.codex].estimated is True
     assert costs.tokens[Family.claude].estimated is False
 
 
@@ -286,6 +295,17 @@ def test_truncated_last_line_is_reported(store: RecordStore, tmp_path: Path) -> 
 
 
 def test_cost_report_family_shares(store: RecordStore) -> None:
+    # A legacy run, saved before Gemini was retired (bead minilab-fb5ed0): its
+    # manifest lists Gemini, and its records and charges still report.
+    legacy = [Family.claude, Family.codex, Family.gemini]
+    save_manifest(
+        store.root,
+        _manifest(
+            families=legacy,
+            models=[*default_models([Family.claude, Family.codex]),
+                    FamilyModel(family=Family.gemini, model="gemini-4-neon-high")],
+        ),
+    )
     store.create(_record("a", family=Family.gemini))
     store.create(_record("b", family=Family.claude))
     store.create(_record("c", family=Family.claude))
@@ -415,11 +435,10 @@ def test_default_models_are_the_chosen_ids() -> None:
     assert dict(DEFAULT_MODELS) == {
         Family.claude: "claude-opus-5-5",
         Family.codex: "gpt-6.2-astra",
-        Family.gemini: "gemini-4-neon-high",
         Family.local: "qwen3.5:4b",
     }
-    assert default_models([Family.gemini, Family.claude]) == (
-        FamilyModel(family=Family.gemini, model="gemini-4-neon-high"),
+    assert default_models([Family.codex, Family.claude]) == (
+        FamilyModel(family=Family.codex, model="gpt-6.2-astra"),
         FamilyModel(family=Family.claude, model="claude-opus-5-5"),
     )
 
@@ -668,7 +687,7 @@ def test_concurrent_charges_and_reads_never_see_a_broken_line(store: RecordStore
     _ledger(store)
     start = _FORK.Event()
     done = _FORK.Event()
-    families = list(Family)
+    families = list(ACTIVE_FAMILIES)
     writers = [
         _FORK.Process(
             target=_charge_many, args=(str(store.root), start, families[n % len(families)])

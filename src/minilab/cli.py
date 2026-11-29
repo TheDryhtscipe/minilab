@@ -28,7 +28,7 @@ from minilab.pipeline import (
 )
 from minilab.queue import NotInQueue, QueueItem, Verdict, mark_shown, queue_items
 from minilab.queue import review as review_item
-from minilab.records import Family, RecordStore, Stage, run_of
+from minilab.records import RETIRED_FAMILIES, Family, RecordStore, Stage, run_of
 from minilab.run import ManifestExists, MemoryPolicy, RunManifest, default_models, load_manifest
 from minilab.scheduler import Pair, Scheduler, all_pairs, canonical_pair
 
@@ -159,7 +159,7 @@ def review(
     typer.echo(f"Stored {verdict.value} for {record_id}; logged {minutes:.1f} minutes.")
 
 
-DEFAULT_FAMILIES: tuple[Family, ...] = (Family.claude, Family.codex, Family.gemini, Family.local)
+DEFAULT_FAMILIES: tuple[Family, ...] = (Family.claude, Family.codex, Family.local)
 """A run's families unless `--families` says otherwise. The local model is needed
 by the triviality screen."""
 
@@ -197,9 +197,13 @@ def choose_pairs(spec: str, *, count: int, state_path: Path, seed: int | None) -
 
 def _families(text: str) -> tuple[Family, ...]:
     try:
-        return tuple(Family(name.strip()) for name in text.split(",") if name.strip())
+        families = tuple(Family(name.strip()) for name in text.split(",") if name.strip())
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
+    retired = [f.value for f in families if f in RETIRED_FAMILIES]
+    if retired:
+        raise typer.BadParameter(f"retired, so a run may not use it: {', '.join(retired)}")
+    return families
 
 
 def _print_outcome(outcome: RunOutcome, root: Path) -> None:

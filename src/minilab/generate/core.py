@@ -38,8 +38,10 @@ from minilab.scheduler import Pair, canonical_pair
 
 Mode = Literal["plain", "structured"]
 
-GENERATOR_FAMILIES: frozenset[Family] = frozenset({Family.claude, Family.codex, Family.gemini})
-"""The families that generate (design doc-gmj, "Generator"). The local weak model does not."""
+GENERATOR_FAMILIES: frozenset[Family] = frozenset({Family.claude})
+"""The families that generate (design doc-gmj, "Generator"): only Claude, so Codex keeps
+its budget for checking (user decision 2026-11-29, bead minilab-fb5ed0, when Gemini was
+retired). The local weak model does not generate."""
 
 MAX_PARSE_ATTEMPTS = 2
 """A reply that cannot be read is asked for once more, then dropped."""

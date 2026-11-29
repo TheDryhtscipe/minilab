@@ -23,14 +23,10 @@ from minilab.generate.plain import generate_plain, plain_prompt
 from minilab.generate.structured import cross_prompt, generate_structured
 from minilab.ledger import Ledger
 from minilab.models.adapter import (
-    GEMINI_ROLES,
     Budget,
     ModelReply,
-    Role,
-    RoleNotAllowed,
-    call,
 )
-from minilab.records import Family, RecordStore, Stage, Status
+from minilab.records import ACTIVE_FAMILIES, Family, RecordStore, Stage, Status
 from minilab.run import DEFAULT_MODELS, MemoryPolicy, RunManifest, default_models, save_manifest
 
 RUN = "run-1"
@@ -101,8 +97,8 @@ def make_ledger(root: Path, mode: Literal["plain", "structured"]) -> Ledger:
             memory_before=None,
             literature_before=None,
             budget_tokens_per_pair=1_000_000,
-            families=tuple(Family),
-            models=default_models(tuple(Family)),
+            families=ACTIVE_FAMILIES,
+            models=default_models(ACTIVE_FAMILIES),
             started=datetime(2026, 11, 25, 12, 0, tzinfo=UTC),
         ),
     )
@@ -138,14 +134,14 @@ def test_missing_instance_family_gives_untestable(plain_ledger: Ledger) -> None:
         conjecture(statement="C", instance_family="  "),
         no_key | {"statement": "D"},
     )
-    backend = FakeBackend(Family.gemini, in_turn(text))
+    backend = FakeBackend(Family.claude, in_turn(text))
     records = generate_plain(
         PAIR,
-        Family.gemini,
+        Family.claude,
         4,
         ledger=plain_ledger,
         budget=BUDGET,
-        backends={Family.gemini: backend},
+        backends={Family.claude: backend},
     )
     by_statement = {r.statement: r for r in records}
     assert set(by_statement) == {"A", "B", "C", "D"}
@@ -239,14 +235,14 @@ def test_structured_logs_three_steps(structured_ledger: Ledger) -> None:
     elicit = "Optimisation: convex duality. Information theory: entropy, KL divergence."
     abstract = "Both share a variational form: a value is a supremum over a convex set."
     final = reply_of(conjecture(statement="A"), conjecture(statement="B"))
-    backend = FakeBackend(Family.codex, in_turn(elicit, abstract, final))
+    backend = FakeBackend(Family.claude, in_turn(elicit, abstract, final))
     records = generate_structured(
         PAIR,
-        Family.codex,
+        Family.claude,
         2,
         ledger=structured_ledger,
         budget=BUDGET,
-        backends={Family.codex: backend},
+        backends={Family.claude: backend},
     )
     assert len(records) == 2 and len(backend.prompts) == 3
     # Each step builds on the reply before it.
@@ -266,29 +262,21 @@ def test_structured_logs_three_steps(structured_ledger: Ledger) -> None:
 # --- roles ---
 
 
-def test_gemini_allowed_only_for_generate_and_screen_proofs(plain_ledger: Ledger) -> None:
-    # Screen proofs (`Role.screen`) are tested in test_adapter and test_triviality.
-    backend = FakeBackend(Family.gemini, in_turn(reply_of(conjecture())))
-    backends = {Family.gemini: backend}
-    for role in Role:
-        if role in GEMINI_ROLES:
-            continue
-        with pytest.raises(RoleNotAllowed):
-            call(
-                Family.gemini,
-                role,
-                "check this",
-                record_id=None,
-                pair=PAIR,
-                ledger=plain_ledger,
-                budget=BUDGET,
-                backends=backends,
-            )
+@pytest.mark.parametrize("family", [Family.codex, Family.gemini, Family.local])
+def test_only_claude_generates(plain_ledger: Ledger, family: Family) -> None:
+    # Codex keeps its budget for checking, and Gemini is retired (bead minilab-fb5ed0).
+    backend = FakeBackend(Family.claude, in_turn(reply_of(conjecture())))
+    with pytest.raises(ValueError, match="does not generate"):
+        generate_plain(
+            PAIR, family, 1, ledger=plain_ledger, budget=BUDGET,
+            backends={Family.claude: backend},
+        )
     assert backend.prompts == []
     records = generate_plain(
-        PAIR, Family.gemini, 1, ledger=plain_ledger, budget=BUDGET, backends=backends
+        PAIR, Family.claude, 1, ledger=plain_ledger, budget=BUDGET,
+        backends={Family.claude: backend},
     )
-    assert len(records) == 1 and records[0].provenance.family is Family.gemini
+    assert len(records) == 1 and records[0].provenance.family is Family.claude
 
 
 # --- parse failures ---

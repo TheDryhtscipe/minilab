@@ -3,11 +3,9 @@
 `call` enforces the rules every model call must follow (design doc-gmj,
 "Constraints" and "Generator"):
 
-- Gemini generates, and makes proof attempts in the triviality screen
-  (`Role.screen`) and the prover loop (`Role.prove`). Lean checks every
-  proof, so a bad one proves nothing.
-  Any other role for `Family.gemini` is refused (`GEMINI_ROLES`), the
-  screen's corollary check (`Role.corollary`) included.
+- A retired family (`RETIRED_FAMILIES`: Gemini) is refused in every role
+  (`FamilyRetired`) before any backend is built or run, so its tool never
+  starts.
 - The pair's token budget is checked before the call. Inside one
   `Ledger.pair_lock` the adapter checks the pair's spend, which counts the
   reservations of calls still in flight, and reserves tokens for this call:
@@ -60,29 +58,27 @@ from minilab.models.backends import (
     Backend,
     ClaudeBackend,
     CodexBackend,
-    GeminiBackend,
     LocalBackend,
     ModelNotStarted,
     ModelReply,
     ModelUnavailable,
     estimate_tokens,
 )
-from minilab.records import Family, Stage, check_record_id, run_of
+from minilab.records import RETIRED_FAMILIES, Family, Stage, check_record_id, run_of
 from minilab.run import RunManifest
 from minilab.scheduler import Pair, canonical_pair
 
 __all__ = [
     "ENV_ALLOWLIST",
-    "GEMINI_ROLES",
     "ROLE_STAGE",
     "Budget",
+    "FamilyRetired",
     "BudgetExceeded",
     "ModelNotStarted",
     "ModelReply",
     "ModelUnavailable",
     "NoChecker",
     "Role",
-    "RoleNotAllowed",
     "call",
     "backends_for",
     "default_backends",
@@ -136,16 +132,6 @@ ROLE_STAGE: dict[Role, Stage] = {
 have no pipeline stage of their own; they are charged to the queue. They are
 meant to run under their own run id and manifest, not a benchmark run's ledger."""
 
-GEMINI_ROLES: frozenset[Role] = frozenset({Role.generate, Role.screen, Role.prove})
-"""The roles Gemini may take. `Role.screen` is a proof attempt in the
-triviality screen: Lean checks the proof in proved mode, and the proved file
-must match the original, so a wrong proof cannot mark a record trivial.
-Gemini checks nothing: no encoding, audit, round trip, formalisation,
-literature check, or corollary claim (user decision 2026-11-26). `Role.prove`
-is a proof attempt in the prover loop, checked the same way; a proof that adds
-hypotheses goes to the audit, whose checker is never Gemini (user decision on
-bead minilab-880beb, 2026-11-26)."""
-
 ENV_ALLOWLIST: frozenset[str] = frozenset(
     {
         "PATH",
@@ -181,12 +167,12 @@ class BudgetExceeded(Exception):
     """The pair's token spend is at or over its budget; no call was made."""
 
 
-class RoleNotAllowed(Exception):
-    """The family may not take this role (Gemini only generates and makes proof attempts)."""
+class FamilyRetired(Exception):
+    """The family is retired: no call may use it."""
 
 
 class NoChecker(Exception):
-    """No family other than the author, and other than Gemini, is available to check."""
+    """Neither Claude nor Codex is available to check, apart from the author."""
 
 
 class Budget(BaseModel):
@@ -220,19 +206,29 @@ def scrubbed_env() -> dict[str, str]:
 
 
 def backends_for(models: Mapping[Family, str]) -> dict[Family, Backend]:
-    """Build a backend for each family in `models`, asking for its model id."""
+    """Build a backend for each family in `models`, asking for its model id.
+
+    Raise `FamilyRetired` for a retired family.
+    """
+    retired = sorted(f.value for f in models if f in RETIRED_FAMILIES)
+    if retired:
+        raise FamilyRetired(f"retired families have no backend: {', '.join(retired)}")
     makers: dict[Family, Callable[[str], Backend]] = {
         Family.claude: lambda model: ClaudeBackend(model=model),
         Family.codex: lambda model: CodexBackend(model=model),
-        Family.gemini: lambda model: GeminiBackend(model=model),
         Family.local: lambda model: LocalBackend(model=model),
     }
     return {family: makers[family](model) for family, model in models.items()}
 
 
 def default_backends(manifest: RunManifest) -> dict[Family, Backend]:
-    """Build a backend for each of the manifest's families, asking for its model id."""
-    return backends_for({f: manifest.model_of(f) for f in manifest.families})
+    """Build a backend for each of the manifest's families, asking for its model id.
+
+    A retired family in a manifest saved before it was retired gets none.
+    """
+    return backends_for(
+        {f: manifest.model_of(f) for f in manifest.families if f not in RETIRED_FAMILIES}
+    )
 
 
 def _remove_dir(path: Path) -> None:
@@ -291,8 +287,7 @@ def call(
     """Call `family`'s model in `role`, charge the call to `pair`, and return the reply.
 
     `record_id` is None for a call made before any record exists, such as
-    generation. Raise `RoleNotAllowed` for Gemini in a role not in
-    `GEMINI_ROLES`;
+    generation. Raise `FamilyRetired` for a retired family (Gemini), in any role;
     `ValueError` for a family or pair the run's manifest does not list, or a
     record of another run or pair, a backend of another family or of a model
     other than the one the manifest names, or a budget
@@ -311,10 +306,8 @@ def call(
     """
     family = Family(family)
     role = Role(role)
-    if family is Family.gemini and role not in GEMINI_ROLES:
-        raise RoleNotAllowed(
-            f"gemini only generates and makes proof attempts; refused role {role.value}"
-        )
+    if family in RETIRED_FAMILIES:
+        raise FamilyRetired(f"{family.value} is retired; refused role {role.value}")
     pair = canonical_pair(pair)
     if family not in ledger.manifest.families:
         raise ValueError(f"family {family} is not in run {ledger.run_id}'s manifest")
@@ -412,7 +405,7 @@ def pick_checker(
 ) -> Family:
     """Pick the family that checks work written by `author`.
 
-    Never the author and never Gemini. The local weak model is not a checker
+    Never the author, and only Claude or Codex. The local weak model is not a checker
     either. Prefer Claude over Codex, because Codex has the tightest limits;
     but for a short checking call while Codex still has budget, prefer Codex
     (design doc-gmj: Codex budget goes to checking calls first). Raise

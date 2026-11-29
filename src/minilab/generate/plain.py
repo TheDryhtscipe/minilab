@@ -55,8 +55,8 @@ def generate_plain(
     the reply's order. A conjecture with no
     instance family is stored as `untestable`. A reply that cannot be read is
     asked for once more, then dropped and logged, and the result is empty.
-    Raise ValueError for a family that does not generate (only Claude, Codex,
-    and Gemini do) or a run that is not a plain run. Model failures
+    Raise ValueError for a family that does not generate (only Claude does)
+    or a run that is not a plain run. Model failures
     (`ModelUnavailable`, `BudgetExceeded`, ...) are raised as `call` raises
     them; no record is written for that batch.
     """

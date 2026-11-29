@@ -27,12 +27,12 @@ from minilab.models.adapter import (
     ROLE_STAGE,
     Budget,
     BudgetExceeded,
+    FamilyRetired,
     ModelNotStarted,
     ModelReply,
     ModelUnavailable,
     NoChecker,
     Role,
-    RoleNotAllowed,
     call,
     default_backends,
     pick_checker,
@@ -42,17 +42,15 @@ from minilab.models.backends import (
     STDERR_KEEP_BYTES,
     ClaudeBackend,
     CodexBackend,
-    GeminiBackend,
     LocalBackend,
     OutputTooLarge,
     _exchange,  # pyright: ignore[reportPrivateUsage]
     estimate_tokens,
-    parse_agy,
     parse_claude,
     parse_codex,
     run_command,
 )
-from minilab.records import Family, Provenance, Record, RecordStore, Stage
+from minilab.records import ACTIVE_FAMILIES, Family, Provenance, Record, RecordStore, Stage
 from minilab.run import DEFAULT_MODELS, MemoryPolicy, RunManifest, default_models, save_manifest
 
 RUN = "run-1"
@@ -149,8 +147,8 @@ def _open_ledger(store: RecordStore, *, budget: int) -> Ledger:
             memory_before=None,
             literature_before=None,
             budget_tokens_per_pair=budget,
-            families=tuple(Family),
-            models=default_models(Family),
+            families=ACTIVE_FAMILIES,
+            models=default_models(ACTIVE_FAMILIES),
             started=datetime(2026, 11, 24, 12, 0, tzinfo=UTC),
         ),
     )
@@ -212,11 +210,11 @@ def test_adapter_failure_leaves_record_unchanged(store: RecordStore, ledger: Led
 
 
 def test_pick_checker_never_author_never_gemini() -> None:
-    families = list(Family)
+    families = list(ACTIVE_FAMILIES)
     subsets = [
         list(subset) for size in range(len(families) + 1) for subset in combinations(families, size)
     ]
-    for author in Family:
+    for author in ACTIVE_FAMILIES:
         for available in subsets:
             for short in (False, True):
                 for codex_left in (False, True):
@@ -233,10 +231,10 @@ def test_pick_checker_never_author_never_gemini() -> None:
                     if checker is Family.codex and Family.claude in available:
                         assert author is Family.claude or (short and codex_left)
     # Preferences, stated directly.
-    both = [Family.claude, Family.codex, Family.gemini]
-    assert pick_checker(Family.gemini, both) is Family.claude
-    assert pick_checker(Family.gemini, both, short=True) is Family.claude
-    assert pick_checker(Family.gemini, both, short=True, codex_budget_left=True) is Family.codex
+    both = [Family.claude, Family.codex, Family.local]
+    assert pick_checker(Family.local, both) is Family.claude
+    assert pick_checker(Family.local, both, short=True) is Family.claude
+    assert pick_checker(Family.local, both, short=True, codex_budget_left=True) is Family.codex
     assert pick_checker(Family.claude, both) is Family.codex
 
 
@@ -274,31 +272,6 @@ def test_call_charges_reply_tokens_to_role_stage(store: RecordStore, ledger: Led
     assert (charge.tokens_in, charge.tokens_out, charge.estimated) == (7, 3, False)
     assert charge.stage is Stage.formaliser
     assert charge.record_id == f"{RUN}.a"
-
-
-def test_gemini_refused_for_every_role_but_generate_and_proofs(ledger: Ledger) -> None:
-    # Gemini generates, and makes proof attempts in the triviality screen and
-    # the prover loop (Lean checks every proof; bead minilab-880beb). Every
-    # other role, the screen's corollary check included, is refused.
-    backend = FakeBackend(Family.gemini)
-    allowed = {Role.generate, Role.screen, Role.prove}
-    for role in Role:
-        if role in allowed:
-            continue
-        with pytest.raises(RoleNotAllowed):
-            _call(ledger, backend, role=role)
-    with pytest.raises(RoleNotAllowed):
-        _call(ledger, backend, role=Role.corollary)
-    assert backend.calls == 0
-    _call(ledger, backend, role=Role.generate)
-    _call(ledger, backend, role=Role.screen)
-    _call(ledger, backend, role=Role.prove)
-    assert backend.calls == 3
-    assert [c.stage for c in ledger.charges()] == [
-        Stage.generator,
-        Stage.triviality,
-        Stage.prover,
-    ]
 
 
 def test_record_of_other_pair_refused_before_call(store: RecordStore, ledger: Ledger) -> None:
@@ -409,160 +382,6 @@ def test_parse_codex_failure_and_missing_usage() -> None:
     assert (reply.tokens_in, reply.tokens_out) == (10, 5)
 
 
-NONCE = "f00dfeedf00dfeed"
-
-
-def _step(
-    step_type: str,
-    state: str,
-    tool: str | None = None,
-    *,
-    index: int | None = 1,
-    error: str | None = None,
-    conversation: str = "c",
-) -> dict[str, object]:
-    step: dict[str, object] = {"conversation_id": conversation, "state": state,
-                               "step_type": step_type}
-    if index is not None:
-        step["step_index"] = index
-    if tool is not None:
-        step["tool_name"] = tool
-    if error is not None:
-        step["tool_info"] = {"name": tool, "error": {"type": "TOOL_ERROR", "message": error}}
-    return {"event": "step_update", "step_update": step}
-
-
-_HOOK_DENIAL = f"tool call denied by pre-tool hook: This session has no tools. {NONCE}"
-
-
-def _denied(tool: str, index: int) -> tuple[dict[str, object], dict[str, object]]:
-    """A tool step as agy 1.5.16 reports one the hook denied."""
-    return (_step("tool", "ACTIVE", tool, index=index),
-            _step("tool", "ERROR", tool, index=index, error=_HOOK_DENIAL))
-
-
-def _agy(result: Mapping[str, object], *steps: Mapping[str, object]) -> str:
-    """agy 1.5.16 `--output-format stream-json` output: init, the steps, then the result."""
-    events: list[Mapping[str, object]] = [
-        {"event": "init", "conversation_id": "c", "init": {"tools": ["search_web"]}},
-        _step("user_input", "DONE", index=0),
-        *steps,
-        _step("agent_response", "DONE", index=99),
-        {"event": "result", "result": result},
-    ]
-    return "\n".join(json.dumps(event) for event in events) + "\n"
-
-
-_AGY_DONE = {"status": "SUCCESS", "response": "answer",
-             "usage": {"input_tokens": 40, "output_tokens": 6, "total_tokens": 46}}
-
-
-def test_parse_agy_accepts_tools_the_hook_denied() -> None:
-    steps = (*_denied("search_web", 2), _step("system_message", "DONE", index=3),
-             _step("subagent", "ACTIVE", "invoke_subagent", index=4),
-             _step("subagent", "ERROR", "invoke_subagent", index=4), *_denied("read_file", 5))
-    reply = parse_agy(_agy(_AGY_DONE, *steps), model="m", nonce=NONCE)
-    assert (reply.text, reply.tools_denied) == ("answer", 2)
-    assert parse_agy(_agy(_AGY_DONE), model="m", nonce=NONCE).tools_denied == 0
-
-
-@pytest.mark.parametrize("state", ["DONE", "CANCELED", "ACTIVE", ""])
-def test_parse_agy_rejects_a_tool_that_was_not_blocked(state: str) -> None:
-    ran = (_step("tool", "ACTIVE", "search_web", index=2),
-           _step("tool", state, "search_web", index=2, error=_HOOK_DENIAL))
-    if state == "ACTIVE":
-        ran = ran[:1]  # A stream that stops while the tool runs.
-    with pytest.raises(ModelUnavailable, match="search_web") as caught:
-        parse_agy(_agy(_AGY_DONE, *ran), model="m", nonce=NONCE)
-    # The call still used tokens, so the adapter can charge them.
-    assert (caught.value.tokens_in, caught.value.tokens_out) == (40, 6)
-
-
-def test_parse_agy_rejects_a_tool_that_ran_before_one_that_was_denied() -> None:
-    ran = (_step("tool", "ACTIVE", "search_web", index=2),
-           _step("tool", "DONE", "search_web", index=2))
-    with pytest.raises(ModelUnavailable, match=r"search_web \(DONE\)"):
-        parse_agy(_agy(_AGY_DONE, *ran, *_denied("read_file", 3)), model="m", nonce=NONCE)
-    # The same tool, run at one step and denied at a later one.
-    with pytest.raises(ModelUnavailable, match=r"search_web \(DONE\)"):
-        parse_agy(_agy(_AGY_DONE, *ran, *_denied("search_web", 3)), model="m", nonce=NONCE)
-    # The last update of a step counts: a denial reported first does not hide a later run.
-    flipped = (*_denied("search_web", 2), _step("tool", "DONE", "search_web", index=2))
-    with pytest.raises(ModelUnavailable, match="search_web"):
-        parse_agy(_agy(_AGY_DONE, *flipped), model="m", nonce=NONCE)
-
-
-@pytest.mark.parametrize(
-    "error",
-    [None, "network unreachable",
-     "tool call denied by pre-tool hook: This session has no tools. 0123456789abcdef",
-     f"exit status 1: {NONCE}"],
-    ids=["no-error", "other-error", "other-nonce", "nonce-not-hook"],
-)
-def test_parse_agy_rejects_a_tool_error_that_is_not_this_calls_denial(error: str | None) -> None:
-    steps = (_step("tool", "ACTIVE", "run_command", index=2),
-             _step("tool", "ERROR", "run_command", index=2, error=error))
-    with pytest.raises(ModelUnavailable, match="not this call's hook denial"):
-        parse_agy(_agy(_AGY_DONE, *steps), model="m", nonce=NONCE)
-
-
-def test_parse_agy_rejects_steps_it_cannot_place() -> None:
-    no_index = (_step("tool", "ERROR", "search_web", index=None, error=_HOOK_DENIAL),)
-    with pytest.raises(ModelUnavailable, match="no step index"):
-        parse_agy(_agy(_AGY_DONE, *no_index), model="m", nonce=NONCE)
-    # A child conversation that reuses step 2: its run must not be hidden by our denial.
-    child = (_step("tool", "DONE", "search_web", index=2, conversation="child"),
-             *_denied("search_web", 2))
-    with pytest.raises(ModelUnavailable, match="another conversation"):
-        parse_agy(_agy(_AGY_DONE, *child), model="m", nonce=NONCE)
-    with pytest.raises(ModelUnavailable, match="invoke_subagent"):
-        parse_agy(_agy(_AGY_DONE, _step("subagent", "DONE", "invoke_subagent", index=2)),
-                  model="m", nonce=NONCE)
-    with pytest.raises(ModelUnavailable, match="unknown step type 'browser_subagent'"):
-        parse_agy(_agy(_AGY_DONE, _step("browser_subagent", "DONE")), model="m", nonce=NONCE)
-
-
-def test_parse_agy_rejects_broken_streams() -> None:
-    whole = _agy(_AGY_DONE)
-    lines = whole.splitlines(keepends=True)
-    with pytest.raises(ModelUnavailable, match="no result"):
-        parse_agy("".join(lines[:-1]), model="m", nonce=NONCE)
-    with pytest.raises(ModelUnavailable, match="more than one result"):
-        parse_agy(whole + lines[-1], model="m", nonce=NONCE)
-    with pytest.raises(ModelUnavailable, match="no init event"):
-        parse_agy("".join(lines[1:]), model="m", nonce=NONCE)
-    with pytest.raises(ModelUnavailable, match="more than one init"):
-        parse_agy(lines[0] + whole, model="m", nonce=NONCE)
-    with pytest.raises(ModelUnavailable, match="not JSON"):
-        parse_agy("Loaded settings.\n" + whole, model="m", nonce=NONCE)
-    with pytest.raises(ModelUnavailable, match="not JSON"):
-        parse_agy(json.dumps({"status": "SUCCESS", "response": "answer"}) + "x", model="m",
-                  nonce=NONCE)
-    # The single JSON object of `--output-format json` has no step events to check.
-    with pytest.raises(ModelUnavailable, match="unexpected event"):
-        parse_agy(json.dumps({"status": "SUCCESS", "response": "answer"}), model="m",
-                  nonce=NONCE)
-
-
-def test_parse_agy() -> None:
-    ok = {
-        "status": "SUCCESS",
-        "response": "answer",
-        # As agy 1.5.16 reports it: output includes thinking; total is input plus output.
-        "usage": {"input_tokens": 12072, "output_tokens": 47, "thinking_tokens": 37,
-                  "cache_read_tokens": 0, "total_tokens": 12119},
-    }
-    reply = parse_agy(_agy(ok), model="gemini-x", nonce=NONCE)
-    assert reply == ModelReply(text="answer", tokens_in=12072, tokens_out=47, estimated=False,
-                               model="gemini-x")
-    # Tokens in the total that neither count covers are charged as input.
-    ok["usage"] = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 20}
-    assert parse_agy(_agy(ok), model="gemini-x", nonce=NONCE).tokens_in == 15
-    failed = {"status": "ERROR", "error": "quota exceeded"}
-    with pytest.raises(ModelUnavailable):
-        parse_agy(_agy(failed), model="gemini-x", nonce=NONCE)
-
-
 def test_estimate_tokens_four_chars() -> None:
     assert estimate_tokens("") == 0
     assert estimate_tokens("abcd") == 1
@@ -606,32 +425,20 @@ def test_backend_command_lines_carry_isolation_flags() -> None:
     for feature in ("shell_tool", "unified_exec", "browser_use", "computer_use", "apps",
                     "plugins"):
         assert feature in codex
-    agy = GeminiBackend(model="gemini-test").argv()
-    assert agy[agy.index("--input-format") + 1] == "stream-json"
-    assert agy[agy.index("--output-format") + 1] == "stream-json"
-    assert not any(a.startswith(("-p", "--print", "--prompt")) for a in agy)
-    settings = json.loads(agy[agy.index("--settings") + 1])
-    assert settings["allowNonWorkspaceAccess"] is False
-    assert settings["useG1Credits"] is False
-    for action in ("read_file", "write_file", "read_url", "execute_url", "download_url",
-                   "command", "mcp"):
-        assert f"{action}(*)" in settings["permissions"]["deny"]
-    assert "--dangerously-skip-permissions" not in agy
-    assert agy[agy.index("--output-format") + 1] == "stream-json"
     assert codex[-3:] == ["--model", "gpt-test", "-"]
 
 
 def test_default_backends_pass_the_manifests_model_ids(ledger: Ledger) -> None:
-    ids = {f: f"{f.value}-not-the-default" for f in Family}
+    ids = {f: f"{f.value}-not-the-default" for f in ACTIVE_FAMILIES}
     manifest = RunManifest.model_validate({
         **ledger.manifest.model_dump(),
         "models": [{"family": f, "model": m} for f, m in ids.items()],
     })
     built = default_backends(manifest)
-    assert set(built) == set(Family)
-    for family in (Family.claude, Family.codex, Family.gemini):
+    assert set(built) == set(ACTIVE_FAMILIES)
+    for family in (Family.claude, Family.codex):
         backend = built[family]
-        assert isinstance(backend, ClaudeBackend | CodexBackend | GeminiBackend)
+        assert isinstance(backend, ClaudeBackend | CodexBackend)
         argv = backend.argv()
         assert argv.count("--model") == 1
         assert argv[argv.index("--model") + 1] == ids[family]
@@ -650,7 +457,7 @@ def test_default_backends_only_build_the_manifests_families(store: RecordStore) 
     assert set(default_backends(manifest)) == {Family.codex}
 
 
-@pytest.mark.parametrize("backend", [ClaudeBackend, CodexBackend, GeminiBackend, LocalBackend])
+@pytest.mark.parametrize("backend", [ClaudeBackend, CodexBackend, LocalBackend])
 def test_backends_need_a_model(backend: type[object]) -> None:
     with pytest.raises(TypeError):
         backend()
@@ -965,15 +772,15 @@ def test_family_given_as_string_and_backend_family_checked(ledger: Ledger) -> No
     reply = call("claude", Role.encode, "prompt", record_id=None, pair=PAIR, ledger=ledger,
                  budget=Budget(tokens_per_pair=100), backends={Family.claude: backend})
     assert reply.text == "reply to prompt"
-    # A gemini backend registered under claude must not be run as claude.
-    impostor = FakeBackend(Family.gemini)
+    # A codex backend registered under claude must not be run as claude.
+    impostor = FakeBackend(Family.codex)
     with pytest.raises(ValueError, match="backend"):
         call(Family.claude, Role.audit, "prompt", record_id=None, pair=PAIR, ledger=ledger,
              budget=Budget(tokens_per_pair=100), backends={Family.claude: impostor})
     assert impostor.calls == 0
-    with pytest.raises(RoleNotAllowed):
+    with pytest.raises(FamilyRetired):
         call("gemini", Role.audit, "prompt", record_id=None, pair=PAIR, ledger=ledger,
-             budget=Budget(tokens_per_pair=100), backends={Family.gemini: impostor})
+             budget=Budget(tokens_per_pair=100), backends={Family.claude: backend})
 
 
 def test_budget_larger_than_manifest_refused(ledger: Ledger) -> None:
@@ -1136,8 +943,6 @@ def test_short_maths_answers_are_replies(answer: str) -> None:
     assert parse_claude(_claude_result(answer)).text == answer
     message = {"type": "item.completed", "item": {"type": "agent_message", "text": answer}}
     assert parse_codex(_codex(message, _DONE), model="m").text == answer
-    agy = {"status": "SUCCESS", "response": answer}
-    assert parse_agy(_agy(agy), model="m", nonce=NONCE).text == answer
 
 
 def test_parse_claude_subtype_must_be_success() -> None:
@@ -1239,23 +1044,6 @@ def test_parse_codex_counts() -> None:
     no_counts: dict[str, int] = {}
     done = {"type": "turn.completed", "usage": no_counts}
     assert parse_codex(_codex(_MESSAGE, done), model="m").estimated
-
-
-def test_parse_agy_empty_response_and_counts() -> None:
-    with pytest.raises(ModelUnavailable, match="no reply text"):
-        parse_agy(_agy({"status": "SUCCESS", "response": ""}), model="m", nonce=NONCE)
-    failed = {"status": "ERROR", "error": "quota", "usage": {"input_tokens": 7,
-                                                             "output_tokens": 1}}
-    with pytest.raises(ModelUnavailable) as caught:
-        parse_agy(_agy(failed), model="m", nonce=NONCE)
-    assert (caught.value.tokens_in, caught.value.tokens_out) == (7, 1)
-    ok = {"status": "SUCCESS", "response": "answer",
-          "usage": {"input_tokens": 1.2e4, "output_tokens": False}}
-    reply = parse_agy(_agy(ok), model="m", nonce=NONCE)
-    assert (reply.tokens_in, reply.tokens_out, reply.estimated) == (12000, 2, True)
-
-
-# --- run_command ---------------------------------------------------------------------------
 
 
 def _tool(tmp_path: Path, name: str, body: str) -> str:
@@ -1379,51 +1167,6 @@ print(json.dumps({"type": "turn.failed", "error": {"message": "You've hit your u
 sys.exit(1)
 """
 
-_AGY_OK = """
-import json, os, subprocess, sys
-if not os.path.isfile(".agents/hooks.json"):
-    sys.exit("no hooks.json in the working directory")
-home = os.path.join(os.getcwd(), ".home")
-if os.environ["HOME"] != home or not os.environ["XDG_CONFIG_HOME"].startswith(home + "/"):
-    sys.exit("not the call's own home: " + os.environ["HOME"])
-# The prompt comes as one stream-json user message on stdin, never on the command line.
-if "--input-format" not in sys.argv or any(a.startswith(("-p", "--print", "--prompt"))
-                                            for a in sys.argv):
-    sys.exit("not reading the prompt from stdin: " + repr(sys.argv))
-[line] = sys.stdin.read().splitlines()
-message = json.loads(line)
-if message["event"] != "user" or set(message) != {"event", "message"}:
-    sys.exit("not a user message: " + line[:200])
-prompt = message["message"]["content"]
-if any(prompt in a for a in sys.argv):
-    sys.exit("the prompt is on the command line")
-# Run the hook as agy does, and report a denied tool with its reason.
-[named] = json.load(open(".agents/hooks.json")).values()
-command = named["PreToolUse"][0]["hooks"][0]["command"]
-decision = json.loads(subprocess.run(["sh", "-c", command], cwd=".agents", input="{}",
-                                     capture_output=True, text=True, check=True).stdout)
-denial = "tool call denied by pre-tool hook: " + decision["reason"]
-def step(**fields):
-    print(json.dumps({"event": "step_update", "step_update": {"conversation_id": "c", **fields}}))
-print(json.dumps({"event": "init", "conversation_id": "c", "init": {"tools": []}}))
-step(step_index=0, step_type="user_input", state="DONE")
-for state in json.loads(os.environ.get("FAKE_AGY_TOOL_STATES", "[]")):
-    error = {"error": {"message": denial}} if state == "ERROR" else {}
-    step(step_index=2, step_type="tool", tool_name="search_web", state=state, tool_info=error)
-step(step_index=3, step_type="agent_response", state="DONE")
-print(json.dumps({"event": "result", "result": {
-    "status": "SUCCESS", "response": "got " + prompt,
-    "usage": {"input_tokens": 12, "output_tokens": 5, "total_tokens": 17}}}))
-sys.exit(int(os.environ.get("FAKE_AGY_EXIT", "0")))
-"""
-
-_AGY_FAIL = """
-import json, sys
-print(json.dumps({"event": "result", "result": {"status": "ERROR", "error": "quota exceeded"}}))
-sys.exit(1)
-"""
-
-
 def test_claude_backend_end_to_end(tmp_path: Path) -> None:
     env = scrubbed_env()
     ok = ClaudeBackend(model="claude-test", binary=_tool(tmp_path, "claude_ok", _CLAUDE_OK))
@@ -1447,98 +1190,6 @@ def test_codex_backend_end_to_end(tmp_path: Path) -> None:
         fail.run("hi", cwd=tmp_path, env=env, timeout_s=10)
 
 
-def test_gemini_backend_end_to_end(tmp_path: Path) -> None:
-    env = scrubbed_env()
-    ok = GeminiBackend(model="gemini-fake", binary=_tool(tmp_path, "agy_ok", _AGY_OK))
-    reply = ok.run("-hi", cwd=tmp_path, env=env, timeout_s=10)
-    assert reply == ModelReply(text="got -hi", tokens_in=12, tokens_out=5, estimated=False,
-                               model="gemini-fake")
-    fail = GeminiBackend(model="gemini-fake", binary=_tool(tmp_path, "agy_fail", _AGY_FAIL))
-    with pytest.raises(ModelUnavailable, match="quota exceeded"):
-        fail.run("hi", cwd=tmp_path, env=env, timeout_s=10)
-
-
-@pytest.mark.parametrize(
-    "prompt",
-    ["/help", "two\nlines\r\nand \"quotes\" \\ and \u2028 separators", "@notes.txt é \0 nul",
-     "x" * 400_000],
-    ids=["slash", "newlines", "at-and-nul", "large"],
-)
-def test_gemini_backend_sends_the_prompt_on_stdin_intact(tmp_path: Path, prompt: str) -> None:
-    # Over stdin the prompt has no command-line size limit, and it reaches agy unchanged.
-    backend = GeminiBackend(model="gemini-fake", binary=_tool(tmp_path, "agy_ok", _AGY_OK))
-    reply = backend.run(prompt, cwd=tmp_path, env=scrubbed_env(), timeout_s=30)
-    assert reply.text == "got " + prompt
-
-
-def test_gemini_backend_fails_a_call_in_which_a_tool_ran(tmp_path: Path) -> None:
-    backend = GeminiBackend(model="gemini-fake", binary=_tool(tmp_path, "agy_ok", _AGY_OK))
-    env = {**scrubbed_env(), "FAKE_AGY_TOOL_STATES": json.dumps(["ACTIVE", "ERROR"])}
-    assert backend.run("hi", cwd=tmp_path, env=env, timeout_s=10).text == "got hi"
-    env["FAKE_AGY_TOOL_STATES"] = json.dumps(["ACTIVE", "DONE"])
-    with pytest.raises(ModelUnavailable, match="search_web") as caught:
-        backend.run("hi", cwd=tmp_path, env=env, timeout_s=10)
-    assert (caught.value.tokens_in, caught.value.tokens_out) == (12, 5)
-    # On a non-zero exit the error keeps the parser's reason as well as the exit.
-    env["FAKE_AGY_EXIT"] = "1"
-    with pytest.raises(ModelUnavailable, match=r"(?s)exit 1.*search_web \(DONE\)") as caught:
-        backend.run("hi", cwd=tmp_path, env=env, timeout_s=10)
-    assert (caught.value.tokens_in, caught.value.tokens_out) == (12, 5)
-
-
-def test_gemini_backend_counts_denied_tools_with_a_fresh_nonce(tmp_path: Path) -> None:
-    backend = GeminiBackend(model="gemini-fake", binary=_tool(tmp_path, "agy_ok", _AGY_OK))
-    env = {**scrubbed_env(), "FAKE_AGY_TOOL_STATES": json.dumps(["ACTIVE", "ERROR"])}
-    assert backend.run("hi", cwd=tmp_path, env=env, timeout_s=10).tools_denied == 1
-    first = (tmp_path / ".agents" / "hooks.json").read_text()
-    backend.run("hi", cwd=tmp_path, env=env, timeout_s=10)
-    assert (tmp_path / ".agents" / "hooks.json").read_text() != first
-
-
-@pytest.mark.parametrize("marker", [".git", ".jj", ".hg"])
-def test_gemini_backend_will_not_run_inside_a_repository(tmp_path: Path, marker: str) -> None:
-    (tmp_path / marker).mkdir()
-    call_dir = tmp_path / "call"
-    call_dir.mkdir()
-    ran = tmp_path / "ran"
-    tool = _tool(tmp_path, "agy", f"open({str(ran)!r}, 'w').write('x')\n" + _AGY_OK)
-    with pytest.raises(ModelNotStarted, match="repository"):
-        GeminiBackend(model="gemini-fake", binary=tool).run(
-            "hi", cwd=call_dir, env=scrubbed_env(), timeout_s=10
-        )
-    assert not ran.exists()
-
-
-def test_gemini_backend_hook_denies_every_tool(tmp_path: Path) -> None:
-    backend = GeminiBackend(model="gemini-fake", binary=_tool(tmp_path, "agy_ok", _AGY_OK))
-    backend.run("hi", cwd=tmp_path, env=scrubbed_env(), timeout_s=10)
-    hooks = json.loads((tmp_path / ".agents" / "hooks.json").read_text())
-    [named] = hooks.values()
-    assert set(named) == {"PreToolUse"}
-    [group] = named["PreToolUse"]
-    assert group["matcher"] == "*"
-    [handler] = group["hooks"]
-    # Run the hook as agy does: `sh -c`, in the folder that holds hooks.json, JSON on stdin.
-    payload = {"hookEventName": "PreToolUse", "toolCall": {"id": "t", "name": "search_web",
-                                                           "args": {"query": "arXiv"}}}
-    done = subprocess.run(["sh", "-c", handler["command"]], input=json.dumps(payload),
-                          capture_output=True, text=True, cwd=tmp_path / ".agents",
-                          env=scrubbed_env(), timeout=10, check=True)
-    assert json.loads(done.stdout)["decision"] == "deny"
-
-
-def test_gemini_backend_will_not_start_without_its_hook(tmp_path: Path) -> None:
-    # A file where the `.agents` folder must go: the hook cannot be written.
-    (tmp_path / ".agents").write_text("")
-    marker = tmp_path / "ran"
-    tool = _tool(tmp_path, "agy", f"open({str(marker)!r}, 'w').write('x')\n" + _AGY_OK)
-    with pytest.raises(ModelNotStarted, match="hook"):
-        GeminiBackend(model="gemini-fake", binary=tool).run(
-            "hi", cwd=tmp_path, env=scrubbed_env(), timeout_s=10
-        )
-    assert not marker.exists()
-
-
 def test_failed_tool_charged_with_its_reported_usage(ledger: Ledger, tmp_path: Path) -> None:
     tool = _tool(tmp_path, "claude_fail", _CLAUDE_FAIL)
     backend = ClaudeBackend(model=DEFAULT_MODELS[Family.claude], binary=tool)
@@ -1547,24 +1198,6 @@ def test_failed_tool_charged_with_its_reported_usage(ledger: Ledger, tmp_path: P
              budget=Budget(tokens_per_pair=100), backends={Family.claude: backend})
     [charge] = ledger.charges()
     assert (charge.tokens_in, charge.tokens_out, charge.estimated) == (500, 60, True)
-
-
-@pytest.mark.parametrize("prompt", ["bad \ud800", "", "  \n"], ids=["text", "empty", "blank"])
-def test_agy_refusals_not_started_and_not_charged(
-    ledger: Ledger, tmp_path: Path, prompt: str
-) -> None:
-    # json.dumps would escape a lone surrogate, so the backend must refuse it itself.
-    marker = tmp_path / "ran"
-    tool = _tool(tmp_path, "agy", f"open({str(marker)!r}, 'w').write('x')\n" + _AGY_OK)
-    backend = GeminiBackend(model=DEFAULT_MODELS[Family.gemini], binary=tool)
-    with pytest.raises(ModelNotStarted):
-        call(Family.gemini, Role.generate, prompt, record_id=None, pair=PAIR, ledger=ledger,
-             budget=Budget(tokens_per_pair=100), backends={Family.gemini: backend})
-    assert not marker.exists()
-    assert ledger.charges() == []
-
-
-# --- Local backend -------------------------------------------------------------------------
 
 
 def test_local_backend_parses_reply(tmp_path: Path) -> None:

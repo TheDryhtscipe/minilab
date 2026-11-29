@@ -53,7 +53,7 @@ from minilab.screen.triviality import hold_reasons
 PILOT = Path(__file__).parent / "fixtures" / "pilot"
 RUN = "pilot"
 PAIR: Pair = ("information-theory", "optimisation")
-FAMILIES: tuple[Family, ...] = (Family.claude, Family.codex, Family.gemini)
+FAMILIES: tuple[Family, ...] = (Family.claude, Family.codex)
 NOW = datetime(2026, 11, 28, 1, 0, tzinfo=UTC)
 
 S1_LEAN = (PILOT / "s1.lean").read_text(encoding="utf-8")
@@ -290,7 +290,7 @@ def survivor(
         assumptions=assumptions,
         domain_of_validity="finite alphabets",
         instance_family="alphabets of 2 to 4 letters",
-        provenance=Provenance(family=Family.gemini, model="m", prompt_hash="h"),
+        provenance=Provenance(family=Family.claude, model="m", prompt_hash="h"),
     )
     store.create(record)
     coverage: dict[str, JsonValue] = {
@@ -377,10 +377,11 @@ def test_s8_kkt_hypothesis_flagged_through_the_driver(tmp_path: Path) -> None:
     control_data = store.load(control).stages[Stage.formaliser].data
     assert control_data["rejected"] is False, control_data["reasons"]
 
-    # The audit was asked by a checker, never by Gemini.
+    # Claude formalised, so the audit was asked of the checker, Codex, never Claude.
+    formalisers = [f for f, b in backends.items() for k, _ in b.prompts if k == "formalise"]
+    assert formalisers == [Family.claude] * 2
     audits = [f for f, b in backends.items() for k, _ in b.prompts if k == "audit"]
-    assert len(audits) == 2
-    assert Family.gemini not in audits
+    assert audits == [Family.codex] * 2
 
     # Then the triviality stage leaves the refused formalisation unscreened,
     # with no model call (a call would fail: nothing is scripted). The runner

@@ -262,7 +262,7 @@ def check_kill(
     (design doc-gmj, "Encoding"), each run in the sandbox. Model code computes
     the ball and duality bounds, so a single encoding could certify a violation
     that is not there. This needs two different families, and never Gemini,
-    which only generates. It trusts each `Sandboxed.family`: the caller
+    which is retired and never checked. It trusts each `Sandboxed.family`: the caller
     (encode_twice) must fill it in truthfully. `assumptions` is as for
     `check_certificate`.
     """
@@ -272,7 +272,7 @@ def check_kill(
     if first.family is second.family:
         return reject(f"a kill needs encodings from two families, not two from {first.family}")
     if Family.gemini in (first.family, second.family):
-        return reject("a kill cannot use an encoding written by Gemini, which only generates")
+        return reject("a kill cannot use an encoding written by Gemini, which is retired")
     results = [check_certificate(make, cert, assumptions=assumptions) for make in (first, second)]
     for name, result in zip(("first", "second"), results, strict=True):
         if not result.accepted:

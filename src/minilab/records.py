@@ -91,7 +91,17 @@ class Family(StrEnum):
     claude = "claude"
     codex = "codex"
     gemini = "gemini"
+    """Retired (bead minilab-fb5ed0); kept so saved manifests and records load."""
     local = "local"
+
+
+RETIRED_FAMILIES: frozenset[Family] = frozenset({Family.gemini})
+"""Families no call may use and no new run may list. Gemini is retired because
+running its tool (agy) headless from another harness gets accounts banned
+(user decision 2026-11-29, bead minilab-fb5ed0)."""
+
+ACTIVE_FAMILIES: tuple[Family, ...] = tuple(f for f in Family if f not in RETIRED_FAMILIES)
+"""Every family that is not retired, in `Family` order."""
 
 
 class StageAlreadyWritten(Exception):

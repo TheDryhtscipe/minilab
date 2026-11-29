@@ -48,7 +48,16 @@ from minilab.falsify.stage import CertificationFailed, run_falsifier_stage
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, ModelReply, ModelUnavailable, default_backends
 from minilab.models.backends import Backend
-from minilab.records import Family, Provenance, Record, RecordStore, Stage, StageOutput, Status
+from minilab.records import (
+    ACTIVE_FAMILIES,
+    Family,
+    Provenance,
+    Record,
+    RecordStore,
+    Stage,
+    StageOutput,
+    Status,
+)
 from minilab.run import DEFAULT_MODELS, MemoryPolicy, RunManifest, default_models, save_manifest
 
 RUN = "run-1"
@@ -296,7 +305,7 @@ def fenced(source: str) -> str:
 
 
 def all_say(text: str) -> dict[Family, FakeBackend]:
-    return {f: FakeBackend(f, lambda prompt: text) for f in Family}
+    return {f: FakeBackend(f, lambda prompt: text) for f in ACTIVE_FAMILIES}
 
 
 def make_record(local: str = "a", assumptions: int = 1) -> Record:
@@ -310,7 +319,7 @@ def make_record(local: str = "a", assumptions: int = 1) -> Record:
         assumptions=[f"assumption {i}" for i in range(assumptions)],
         domain_of_validity="the family's domain",
         instance_family="t: a number",
-        provenance=Provenance(family=Family.gemini, model="m", prompt_hash="h"),
+        provenance=Provenance(family=Family.claude, model="m", prompt_hash="h"),
     )
 
 
@@ -331,8 +340,8 @@ def ledger(store: RecordStore) -> Ledger:
             memory_before=None,
             literature_before=None,
             budget_tokens_per_pair=1_000_000,
-            families=tuple(Family),
-            models=default_models(tuple(Family)),
+            families=ACTIVE_FAMILIES,
+            models=default_models(ACTIVE_FAMILIES),
             started=datetime(2026, 11, 25, 12, 0, tzinfo=UTC),
         ),
     )
@@ -478,17 +487,20 @@ def test_stage_kill_is_certified_by_both_encodings(store: RecordStore, ledger: L
     assert f"falsifier/{record_id}.certificate.json" in output.evidence
     check = output.data["check"]
     assert isinstance(check, str) and check.startswith("both encodings accept")
-    # The mechanism was asked of a checker family and failed its sandbox check.
+    # The mechanism was asked of a checker family, Codex, never the author
+    # (Claude), and failed its sandbox check.
     mechanism_data = output.data["mechanism"]
     assert isinstance(mechanism_data, dict) and mechanism_data["passed"] is False
-    assert fakes[Family.gemini].prompts == []
+    assert mechanism_data["family"] == "codex"
+    assert fakes[Family.claude].prompts == []
+    assert len(fakes[Family.codex].prompts) == 1
 
 
 def test_model_unavailable_leaves_record_unchanged(store: RecordStore, ledger: Ledger) -> None:
     record_id = encoded(store, TRUE_TOY)
     path = store.root / "runs" / RUN / "records" / f"{record_id}.json"
     before = path.read_bytes()
-    down: dict[Family, Backend] = {f: DownBackend(f, lambda prompt: "") for f in Family}
+    down: dict[Family, Backend] = {f: DownBackend(f, lambda prompt: "") for f in ACTIVE_FAMILIES}
     with pytest.raises(ModelUnavailable):
         run_falsifier_stage(
             record_id,
@@ -568,9 +580,10 @@ def test_reformulation_kill_is_certified_in_original_variables(
     assert set(cert.point.values) == {"t"}
     assert scalar(cert.point, "t") == Fraction(11, 2)
     assert result.reformulations[0].accepted
-    # The reformulation was asked of a checker family, never Gemini.
-    assert fakes[Family.gemini].prompts == []
-    assert len(fakes[Family.claude].prompts) == 1
+    # The reformulation was asked of a checker family, Codex, never the author (Claude).
+    assert result.reformulations[0].family is Family.codex
+    assert fakes[Family.claude].prompts == []
+    assert len(fakes[Family.codex].prompts) == 1
 
 
 @pytest.mark.live
@@ -596,7 +609,7 @@ def test_s7_joint_law_reformulation_kills(store: RecordStore, ledger: Ledger) ->
             "p: n_x decimals; d: n_x * n_y decimals; s: 3 slopes; q: 3 output laws of n_y "
             "decimals; n_x, n_y in 2..3"
         ),
-        provenance=Provenance(family=Family.gemini, model="m", prompt_hash="h"),
+        provenance=Provenance(family=Family.claude, model="m", prompt_hash="h"),
     )
     store.create(record)
     certify = partial(check_certificate, S7Encoding, assumptions=2)
@@ -660,8 +673,10 @@ def test_mechanism_needs_nine_of_ten(
     assert result.tried == 10
     assert result.held == failing
     assert result.passed is passed
-    assert result.family is Family.claude
-    assert fakes[Family.gemini].prompts == []
+    # The author is Claude, so the checker is Codex.
+    assert result.family is Family.codex
+    assert fakes[Family.claude].prompts == []
+    assert len(fakes[Family.codex].prompts) == 1
 
 
 def test_mechanism_with_a_false_predicate_does_not_hold(store: RecordStore, ledger: Ledger) -> None:

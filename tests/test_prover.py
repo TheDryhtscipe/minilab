@@ -27,7 +27,7 @@ from minilab.formalise.formaliser import (
 )
 from minilab.formalise.vacuity import VacuityResult, WitnessCheck
 from minilab.ledger import Ledger
-from minilab.models.adapter import GEMINI_ROLES, Budget, Role
+from minilab.models.adapter import Budget
 from minilab.models.backends import ModelReply, ModelUnavailable
 from minilab.prove import loop
 from minilab.prove.loop import (
@@ -39,7 +39,16 @@ from minilab.prove.loop import (
     prover_family,
     run_prover_stage,
 )
-from minilab.records import Family, Provenance, Record, RecordStore, Stage, StageOutput, Status
+from minilab.records import (
+    ACTIVE_FAMILIES,
+    Family,
+    Provenance,
+    Record,
+    RecordStore,
+    Stage,
+    StageOutput,
+    Status,
+)
 from minilab.run import DEFAULT_MODELS, MemoryPolicy, RunManifest, default_models, save_manifest
 
 RUN = "prv"
@@ -120,7 +129,7 @@ def kind_of(prompt: str) -> str:
 def fakes(
     by_family: Mapping[Family, Mapping[str, list[str]]], tokens: int = 10
 ) -> dict[Family, FakeBackend]:
-    return {f: FakeBackend(f, by_family.get(f, {}), tokens) for f in Family}
+    return {f: FakeBackend(f, by_family.get(f, {}), tokens) for f in ACTIVE_FAMILIES}
 
 
 def lean_block(text: str) -> str:
@@ -157,7 +166,7 @@ def make_record(local: str = "a") -> Record:
         assumptions=["x is positive"],
         domain_of_validity="the reals",
         instance_family="x in [-10, 10]",
-        provenance=Provenance(family=Family.gemini, model="m", prompt_hash="h"),
+        provenance=Provenance(family=Family.claude, model="m", prompt_hash="h"),
     )
 
 
@@ -166,7 +175,7 @@ def store(tmp_path: Path) -> RecordStore:
     return RecordStore(tmp_path)
 
 
-def make_ledger(store: RecordStore, families: tuple[Family, ...] = tuple(Family)) -> Ledger:
+def make_ledger(store: RecordStore, families: tuple[Family, ...] = ACTIVE_FAMILIES) -> Ledger:
     save_manifest(
         store.root,
         RunManifest(
@@ -301,7 +310,7 @@ def run_stage(
     record: Record,
     backends: Mapping[Family, FakeBackend],
     budget: ProverBudget | None = None,
-    families: tuple[Family, ...] = tuple(Family),
+    families: tuple[Family, ...] = ACTIVE_FAMILIES,
 ) -> ProofResult | None:
     return run_prover_stage(
         record.id,
@@ -624,7 +633,8 @@ def test_prove_refuses_a_formalisation_that_did_not_check(store: RecordStore) ->
     ("families", "family"),
     [
         ((Family.claude, Family.gemini, Family.codex), Family.claude),
-        ((Family.gemini, Family.codex), Family.gemini),
+        ((Family.gemini, Family.codex), Family.codex),
+        ((Family.gemini, Family.local), None),
         ((Family.codex, Family.local), Family.codex),
         ((Family.local,), None),
     ],
@@ -633,17 +643,12 @@ def test_prover_family_order(families: tuple[Family, ...], family: Family | None
     assert prover_family(families) is family
 
 
-def test_gemini_may_prove_and_still_checks_nothing() -> None:
-    assert Role.prove in GEMINI_ROLES
-    assert GEMINI_ROLES == frozenset({Role.generate, Role.screen, Role.prove})
-
-
-def test_gemini_proves_when_claude_is_absent(store: RecordStore) -> None:
+def test_codex_proves_when_claude_is_absent(store: RecordStore) -> None:
     record = screened_record(store, NEEDS_INDUCTION)
-    backends = fakes({Family.gemini: {"prove": [lean_block(INDUCTION_PROOF)]}})
-    result = run_stage(store, record, backends, families=(Family.gemini, Family.codex))
-    assert result is not None and result.proved and result.prover is Family.gemini
-    assert [f for f, _ in calls(backends, "prove")] == [Family.gemini]
+    backends = fakes({Family.codex: {"prove": [lean_block(INDUCTION_PROOF)]}})
+    result = run_stage(store, record, backends, families=(Family.codex, Family.local))
+    assert result is not None and result.proved and result.prover is Family.codex
+    assert [f for f, _ in calls(backends, "prove")] == [Family.codex]
 
 
 def test_no_prover_family_writes_an_unattempted_stage(store: RecordStore) -> None:
@@ -719,14 +724,3 @@ def test_added_hypothesis_with_changed_conclusion_is_refused(store: RecordStore)
     assert calls(backends, "audit") == []
 
 
-def test_gemini_weakened_proof_is_audited_by_codex(store: RecordStore) -> None:
-    record = screened_record(store, FALSE)
-    backends = fakes(
-        {
-            Family.gemini: {"prove": [lean_block(WEAKENED)]},
-            Family.codex: {"audit": [audit_reply(hx="matches", h1="weakening")]},
-        }
-    )
-    result = run_stage(store, record, backends, families=(Family.gemini, Family.codex))
-    assert result is not None and result.held and result.prover is Family.gemini
-    assert [f for f, _ in calls(backends, "audit")] == [Family.codex]

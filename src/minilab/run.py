@@ -38,11 +38,11 @@ class MemoryPolicy(StrEnum):
 DEFAULT_MODELS: Mapping[Family, str] = MappingProxyType({
     Family.claude: "claude-opus-5-5",
     Family.codex: "gpt-6.2-astra",
-    Family.gemini: "gemini-4-neon-high",
     Family.local: "qwen3.5:4b",
 })
 """The model id each family runs unless a run's manifest says otherwise (user
-decision 2026-11-26, bead minilab-023786). Change it here for new runs; a saved
+decision 2026-11-26, bead minilab-023786). Gemini is retired and has none
+(bead minilab-fb5ed0). Change it here for new runs; a saved
 manifest keeps the ids its run used."""
 
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]*")

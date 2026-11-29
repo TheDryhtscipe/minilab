@@ -2,7 +2,7 @@
 
 Build plan doc-5wh, Task 11; design doc-gmj, stage 5.
 
-A model from a family other than Gemini (Claude first, then Codex) writes one
+A checker family (Claude first, then Codex) writes one
 Lean file: `import Mathlib`, the conjecture's concepts as `def`s, and one
 top-level theorem named `conjecture` whose proof is `sorry`. Each assumption
 and the domain of validity are named hypotheses of that theorem.
@@ -1001,7 +1001,7 @@ def fenced(text: str, lang: str = "lean") -> str:
 
 
 def formaliser_family(available: Iterable[Family | str]) -> Family:
-    """Claude if the run has it, else Codex. Never Gemini (it generates only) or local."""
+    """Claude if the run has it, else Codex. Never Gemini (retired) or local."""
     families = {Family(f) for f in available}
     for family in (Family.claude, Family.codex):
         if family in families:
