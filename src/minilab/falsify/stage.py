@@ -20,7 +20,8 @@ status is unchanged and the stage can run again.
 """
 
 import random
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -40,7 +41,13 @@ from minilab.records import Family, Record, Stage, StageOutput, Status
 
 FALSIFIER_TIME_CAP_S = 1200.0
 """The most wall-clock time the falsifier spends on one record (user decision,
-29 November 2026, bead minilab-6dac78)."""
+29 November 2026, bead minilab-6dac78).
+
+The cap is soft: work that began before it ends. Past the cap the stage may
+still finish one search batch, or one reformulation's model call and the check
+of its maps, and it still certifies the candidates found and, after a kill,
+runs the mechanism check. A capped record survives with the coverage it
+reached; the report says the cap stopped it."""
 
 
 class SearchFailed(Exception):
@@ -109,10 +116,12 @@ def run_falsifier_stage(
     seed: int = 0,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     time_cap_s: float = FALSIFIER_TIME_CAP_S,
+    clock: Callable[[], float] = time.monotonic,
 ) -> FalsifierResult:
     """Attack a record and write its falsifier stage, as the module describes.
 
-    The search is seeded from the record's id and `seed`, so a rerun searches
+    The search is seeded from the record's id and `seed`. Without the time
+    cap, a rerun searches
     the same points. Raise ValueError for a record that is not `proposed`,
     already has a falsifier stage, or has no agreed encodings.
     """
@@ -128,7 +137,7 @@ def run_falsifier_stage(
     certify = partial(check_kill, first, second, assumptions=assumptions)
     rng = random.Random(f"{record.id}:{seed}")
     plan = search or SearchBudget()
-    deadline = Deadline(time_cap_s)
+    deadline = Deadline(time_cap_s, clock=clock)
     result = attack(first, plan, rng, assumptions=assumptions, certify=certify, deadline=deadline)
     notes: list[str] = []
     if not result.killed:
@@ -179,7 +188,19 @@ def run_falsifier_stage(
         or result.reformulations_not_tried > 0
         or any(a.coverage is not None and a.coverage.capped for a in result.reformulations)
     )
+    coverage = result.coverage
     if hit:
+        stopped: list[str] = []
+        if any(a.coverage is not None and a.coverage.capped for a in result.reformulations):
+            stopped.append("a reformulation's search stopped at the falsifier's time cap")
+        if result.reformulations_not_tried:
+            stopped.append(
+                f"{result.reformulations_not_tried} reformulation(s) not searched, because "
+                "the falsifier's time cap had passed"
+            )
+        coverage = coverage.model_copy(
+            update={"capped": True, "uncovered": [*coverage.uncovered, *stopped]}
+        )
         notes.append(
             f"Stopped at the falsifier time cap of {time_cap_s:g} s; "
             f"{result.reformulations_not_tried} reformulation(s) not tried."
@@ -194,7 +215,7 @@ def run_falsifier_stage(
         "candidates": result.candidates,
         "rejected": cast(list[JsonValue], result.rejected),
         "reformulations": cast(list[JsonValue], attempts),
-        "coverage": cast(dict[str, JsonValue], result.coverage.model_dump(mode="json")),
+        "coverage": cast(dict[str, JsonValue], coverage.model_dump(mode="json")),
         "time_cap": {
             "seconds": time_cap_s,
             "hit": hit,
@@ -218,7 +239,7 @@ def run_falsifier_stage(
     else:
         status = Status.survived
         name = f"{record.id}.coverage.json"
-        (directory / name).write_text(result.coverage.model_dump_json(indent=2), encoding="utf-8")
+        (directory / name).write_text(coverage.model_dump_json(indent=2), encoding="utf-8")
         evidence = [f"falsifier/{name}"]
     store.write_stage(
         record.id,

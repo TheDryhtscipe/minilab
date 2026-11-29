@@ -707,7 +707,7 @@ def _boundary(
     for r, (lo, _) in brackets.items():
         layout, x0, direction = lines[r]
         point = layout.build(x0 + lo * direction)
-        if point is None or lo <= 0 or not tracker.time_left():
+        if point is None or lo <= 0:
             continue
         if tracker.evaluate([point])[0].valid:
             found += 1

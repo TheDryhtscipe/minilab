@@ -313,9 +313,11 @@ def reformulate_and_attack(
     Raise NoChecker if no family may propose one, and model failures as `call`
     raises them.
 
-    With a `deadline`, each search is capped as `search` says, and no
-    reformulation is asked for once the deadline has passed; the result
-    counts those in `reformulations_not_tried`.
+    With a `deadline`, each search is capped as `search` says. The deadline is
+    also checked before each reformulation is asked for, after its reply, and
+    after its maps pass their check; once it has passed, that reformulation and
+    the rest are not searched, and the result counts them in
+    `reformulations_not_tried`.
     """
     first = direct or attack(
         make,
@@ -351,6 +353,9 @@ def reformulate_and_attack(
             budget=budget,
             backends=backends,
         )
+        if deadline is not None and deadline.passed():
+            not_tried = max_reformulations - tried
+            break
         source = extract_source(reply.text)
         check = check_reformulation(source, original, rng, n=checks, timeout_s=timeout_s)
         if not check.accepted:
@@ -360,6 +365,9 @@ def reformulate_and_attack(
                 )
             )
             continue
+        if deadline is not None and deadline.passed():
+            not_tried = max_reformulations - tried
+            break
         evaluator = ReformulatedEvaluator(SandboxReformulation(source, timeout_s), original)
         outcome = run_search(evaluator, search, rng, deadline)
         found = outcome.candidates()

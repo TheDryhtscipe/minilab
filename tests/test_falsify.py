@@ -980,3 +980,120 @@ def test_a_kill_found_before_the_cap_is_still_certified(store: RecordStore, ledg
     assert result.status is Status.killed
     output = store.load(record_id).stages[Stage.falsifier]
     assert f"falsifier/{record_id}.certificate.json" in output.evidence
+    assert output.data["time_cap"] == {"seconds": 0.0, "hit": True, "reformulations_not_tried": 0}
+
+
+class ArmedTicks(Ticks):
+    """A clock that stands still until armed, then moves one second per reading."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.armed = False
+
+    def __call__(self) -> float:
+        if self.armed:
+            self.now += 1
+        return self.now
+
+
+def arming(clock: ArmedTicks, text: str) -> Reply:
+    """A reply that arms `clock`, so time starts once a reformulation is asked for."""
+
+    def reply(prompt: str) -> str:
+        clock.armed = True
+        return text
+
+    return reply
+
+
+@pytest.mark.parametrize("max_reformulations", [1, 2])
+def test_a_reformulation_search_stopped_by_the_cap_is_reported(
+    store: RecordStore, ledger: Ledger, max_reformulations: int
+) -> None:
+    # The direct search runs on a stopped clock. Once the first reformulation is
+    # asked for, each reading moves the clock: the checks after the reply and
+    # after the maps pass read 1 and 2, and the search's first local round reads
+    # 3, the cap. A second reformulation is then not tried.
+    record_id = encoded(store, TRUE_TOY)
+    clock = ArmedTicks()
+    fakes = {f: FakeBackend(f, arming(clock, fenced(HALVES))) for f in ACTIVE_FAMILIES}
+    run_falsifier_stage(
+        record_id,
+        ledger=ledger,
+        budget=BUDGET,
+        backends=fakes,
+        search=SearchBudget(starts=6, local_evaluations=20, boundary_rays=2),
+        max_reformulations=max_reformulations,
+        checks=40,
+        time_cap_s=3,
+        clock=clock,
+    )
+    output = store.load(record_id).stages[Stage.falsifier]
+    attempts = output.data["reformulations"]
+    assert isinstance(attempts, list) and len(attempts) == 1
+    attempt = attempts[0]
+    assert isinstance(attempt, dict) and attempt["accepted"] is True
+    attempt_coverage = attempt["coverage"]
+    assert isinstance(attempt_coverage, dict) and attempt_coverage["capped"] is True
+    assert attempt_coverage["local_evaluations"] == 0
+    assert output.data["time_cap"] == {
+        "seconds": 3.0,
+        "hit": True,
+        "reformulations_not_tried": max_reformulations - 1,
+    }
+    # The direct search was not capped, but the record's coverage report says
+    # the cap stopped the falsifier.
+    report = CoverageReport.model_validate_json(
+        (store.root / "runs" / RUN / output.evidence[0]).read_text()
+    )
+    assert report.capped
+    assert report.local_evaluations > 0
+    assert any("reformulation's search stopped" in line for line in report.uncovered)
+    assert any("not searched" in line for line in report.uncovered) is (max_reformulations == 2)
+
+
+def test_a_reformulation_whose_reply_comes_after_the_cap_is_not_searched(
+    store: RecordStore, ledger: Ledger
+) -> None:
+    store.create(make_record())
+    clock = Ticks()
+
+    def late(prompt: str) -> str:
+        clock.now = 100
+        return fenced(SHIFTED)
+
+    fakes = {f: FakeBackend(f, late) for f in ACTIVE_FAMILIES}
+    result = reformulate_and_attack(
+        store.load(f"{RUN}.a"),
+        Integers,
+        certify=partial(check_certificate, Integers, assumptions=1),
+        ledger=ledger,
+        budget=BUDGET,
+        backends=fakes,
+        search=no_search(),
+        rng=random.Random(0),
+        max_reformulations=2,
+        checks=40,
+        deadline=Deadline(50, clock=clock),
+    )
+    assert result.reformulations == []
+    assert result.reformulations_not_tried == 2
+    assert sum(len(fake.prompts) for fake in fakes.values()) == 1
+
+
+def test_the_cap_does_not_drop_edge_points_the_search_already_found() -> None:
+    # The cap lands exactly as the last bisection batch ends: the search spent
+    # its whole budget, so it is not capped and keeps its edge points.
+    budget = SearchBudget(starts=8, local_evaluations=0, boundary_rays=4)
+    full = search(LocalEvaluator(Planted()), budget, random.Random(1))
+    counter = CountingEvaluator(Planted())
+    search(counter, budget, random.Random(1))
+    clock = Ticks()
+    capped = search(
+        TickingEvaluator(Planted(), clock),
+        budget,
+        random.Random(1),
+        deadline=Deadline(len(counter.batches), clock=clock),
+    )
+    assert capped.boundary_points == full.boundary_points > 0
+    assert not capped.capped
