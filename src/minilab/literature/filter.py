@@ -43,6 +43,21 @@ raises `LiteratureUnchecked`, so the record is unchanged and the stage runs
 again on resume. On `unconfirmed` it writes the stage and leaves the
 record's status, and the notes name the match that could not be confirmed.
 
+A search that finds nothing is retried with shorter queries (bead
+minilab-43f1e0). An arXiv query of several phrases that finds no papers is
+sent again once for each of its phrases alone. If every MathOverflow query
+finds nothing, each arXiv phrase is sent to MathOverflow alone. Each source
+gets at most `MAX_RETRIES` retries, and no query is sent twice. A source that
+counts and still has no hits is named in `empty`, in the stage data
+(`empty_sources`), and in the notes. It does not change the status, so
+`not_found` may rest on an empty search, and the notes say so.
+
+The candidate limits take the hits of specific queries first: a query with
+fewer hits is more specific, so all its hits come before those of a query
+with more. Queries with as many hits as each other take turns. This keeps a
+broad retry such as "heat semigroup" from pushing out the few papers that a
+rare phrase found.
+
 Every query, its outcome, its hits, and the hits shown to the checker are
 logged in the output, and the stage writes the whole output to
 `runs/<run_id>/literature/`.
@@ -78,11 +93,13 @@ SOURCES: tuple[SourceName, ...] = ("mathlib", "arxiv", "mathoverflow")
 KNOWN_CLOSENESS: frozenset[str] = frozenset({"same", "implies"})
 
 MAX_QUERIES = 3
+MAX_RETRIES = 6
+"""Retries per source after a query finds nothing."""
 MAX_ARXIV = 8
-"""arXiv candidates, taken in turn from each query's hits."""
+"""arXiv candidates, taken from the queries' hits in `_specific_first` order."""
 MAX_ANSWERS = 6
 MAX_QUESTIONS = 6
-"""MathOverflow candidates: answers first, then questions."""
+"""MathOverflow candidates: answers first, then questions, each in `_specific_first` order."""
 MAX_HITS = 10
 """Mathlib candidates: `exact?` hits first, then Loogle hits."""
 PDF_PAPERS = 3
@@ -174,6 +191,8 @@ class LiteratureOutput(_Model):
     judged: bool
     """The checker's verdict was read (or there was nothing to judge)."""
     notes: str
+    empty: list[SourceName] = Field(default_factory=lambda: [])
+    """Sources that count, were searched, and found nothing, even after the retries."""
 
 
 # --- reading model replies ---
@@ -275,10 +294,13 @@ def queries_prompt(record: Record) -> str:
 {_record_text(record)}
 Write search queries for three sources:
 
-- "arxiv": up to {MAX_QUERIES} queries for the arXiv API. Each query is a list of short
-  phrases that a paper stating the result would all contain, such as
-  ["rate distortion", "Blahut-Arimoto", "linear"].
-- "mathoverflow": up to {MAX_QUERIES} plain-text queries for MathOverflow.
+- "arxiv": up to {MAX_QUERIES} queries for the arXiv API. Each query is a list of one or two
+  short phrases that a paper stating the result would all contain, such as
+  ["rate distortion", "Blahut-Arimoto"]. The API searches only titles and abstracts, and
+  every phrase must match exactly, so more phrases find fewer papers. Use the terms a
+  paper would put in its abstract, and try other spellings in other queries.
+- "mathoverflow": up to {MAX_QUERIES} plain-text queries for MathOverflow, each of one to
+  three words. A question must contain every word, so long queries find nothing.
 - "loogle": up to {MAX_QUERIES} Loogle queries for mathlib, such as
   Real.log, "entropy"   or   ?a * ?b = ?b * ?a
 
@@ -454,6 +476,18 @@ def _counts(source: SourceName, before: date | None) -> bool:
 # --- the check ---
 
 
+def _specific_first(lists: list[list[str]]) -> list[str]:
+    """Every key once: lists with fewer keys first, lists of equal length in turn."""
+    order: list[str] = []
+    for size in sorted({len(keys) for keys in lists}):
+        group = [keys for keys in lists if len(keys) == size]
+        for i in range(size):
+            for keys in group:
+                if keys[i] not in order:
+                    order.append(keys[i])
+    return order
+
+
 class _Search:
     """Runs the searches and gathers the log and the candidates."""
 
@@ -486,6 +520,9 @@ class _Search:
         if not query:
             self._note("arxiv", json.dumps(phrases), "rejected", "nothing is left after cleaning")
             return
+        self._arxiv_query(query)
+
+    def _arxiv_query(self, query: str, detail: str = "") -> None:
         try:
             papers = search_arxiv(query, self.before, client=self.client)
         except SourceUnavailable as exc:
@@ -496,9 +533,9 @@ class _Search:
             key = f"arxiv:{paper.arxiv_id}"
             keys.append(key)
             self.papers.setdefault(key, paper)
-        self._note("arxiv", query, "ok", hits=keys)
+        self._note("arxiv", query, "ok", detail, hits=keys)
 
-    def mathoverflow(self, query: str) -> None:
+    def mathoverflow(self, query: str, detail: str = "") -> None:
         try:
             posts = search_mathoverflow(query, self.before, client=self.client)
         except SourceUnavailable as exc:
@@ -509,7 +546,53 @@ class _Search:
             key = _post_key(post)
             keys.append(key)
             self.posts.setdefault(key, post)
-        self._note("mathoverflow", query, "ok", hits=keys)
+        self._note("mathoverflow", query, "ok", detail, hits=keys)
+
+    def _sent(self, source: SourceName) -> set[str]:
+        return {q.query for q in self.log if q.source == source}
+
+    def retry_arxiv(self, queries: list[list[str]]) -> None:
+        """Send each phrase of a query that found no papers alone, as the module describes."""
+        found_nothing = {
+            q.query for q in self.log if q.source == "arxiv" and q.outcome == "ok" and not q.hits
+        }
+        retries = 0
+        for phrases in queries:
+            query = arxiv_query(phrases)
+            if query not in found_nothing:
+                continue
+            for phrase in phrases:
+                alone = arxiv_query([phrase])
+                if not alone or alone in self._sent("arxiv"):
+                    continue
+                if retries == MAX_RETRIES:
+                    return
+                retries += 1
+                self._arxiv_query(alone, f"retry: {query} found nothing")
+
+    def retry_mathoverflow(self, arxiv: list[list[str]]) -> None:
+        """If no MathOverflow query found a post, search for each arXiv phrase alone."""
+        logs = [q for q in self.log if q.source == "mathoverflow"]
+        if not any(q.outcome == "ok" for q in logs) or any(q.hits for q in logs):
+            return
+        retries = 0
+        for phrase in (" ".join(p.split()) for phrases in arxiv for p in phrases):
+            if not phrase or phrase in self._sent("mathoverflow"):
+                continue
+            if retries == MAX_RETRIES:
+                return
+            retries += 1
+            self.mathoverflow(phrase, "retry: the MathOverflow queries found nothing")
+
+    def empty(self, before: date | None) -> list[SourceName]:
+        """Sources that count and were searched, but found nothing."""
+        return [
+            s
+            for s in SOURCES
+            if _counts(s, before)
+            and any(q.source == s and q.outcome == "ok" for q in self.log)
+            and not any(q.source == s and q.hits for q in self.log)
+        ]
 
     def loogle(self, query: str) -> None:
         try:
@@ -550,26 +633,20 @@ class _Search:
             for s in SOURCES
         }
 
-    def _arxiv_keys(self) -> list[str]:
-        """Up to MAX_ARXIV papers, taken in turn from each query's hits."""
-        lists = [q.hits for q in self.log if q.source == "arxiv" and q.outcome == "ok"]
-        chosen: list[str] = []
-        depth = max((len(hits) for hits in lists), default=0)
-        for i in range(depth):
-            for hits in lists:
-                if len(chosen) < MAX_ARXIV and i < len(hits) and hits[i] not in chosen:
-                    chosen.append(hits[i])
-        return chosen
+    def _ordered(self, source: SourceName) -> list[str]:
+        """The source's hits in `_specific_first` order."""
+        return _specific_first([q.hits for q in self.log if q.source == source and q.hits])
 
     def candidates(self) -> list[Candidate]:
         exact = [h for h in self.hits.values() if h.via == "exact?"]
         loogle = [h for h in self.hits.values() if h.via != "exact?"]
         found = [_hit_candidate(h) for h in exact + loogle[: max(MAX_HITS - len(exact), 0)]]
-        for rank, key in enumerate(self._arxiv_keys()):
+        for rank, key in enumerate(self._ordered("arxiv")[:MAX_ARXIV]):
             paper = self.papers[key]
             found.append(_paper_candidate(paper, rank, self.record, self.client, self.cache_dir))
-        answers = [p for p in self.posts.values() if p.kind == "answer"][:MAX_ANSWERS]
-        questions = [p for p in self.posts.values() if p.kind == "question"][:MAX_QUESTIONS]
+        posts = [self.posts[k] for k in self._ordered("mathoverflow")]
+        answers = [p for p in posts if p.kind == "answer"][:MAX_ANSWERS]
+        questions = [p for p in posts if p.kind == "question"][:MAX_QUESTIONS]
         found += [_post_candidate(p) for p in answers + questions]
         return found
 
@@ -621,7 +698,10 @@ def literature_check(
         search.arxiv(phrases)
     for query in queries.mathoverflow:
         search.mathoverflow(query)
+    search.retry_arxiv(queries.arxiv)
+    search.retry_mathoverflow(queries.arxiv)
     sources = search.sources()
+    empty = search.empty(before)
     candidates = search.candidates()
     by_key = {c.key: c for c in candidates}
 
@@ -712,6 +792,11 @@ def literature_check(
         notes.append("Unconfirmed: " + ", ".join(m.key for m in unconfirmed) + ".")
     else:
         status = "not_found"
+    if empty:
+        notes.append(
+            "No hits from " + ", ".join(empty) + ", even after the shorter retries. A not_found "
+            "status rests on an empty search there."
+        )
     return LiteratureOutput(
         status=status,
         before=before,
@@ -722,6 +807,7 @@ def literature_check(
         checker=checker,
         judged=judged,
         notes=" ".join(notes),
+        empty=empty,
     )
 
 
@@ -782,6 +868,7 @@ def run_literature_stage(
         "matches": cast(list[JsonValue], [m.model_dump(mode="json") for m in output.matches]),
         "queries": len(output.queries),
         "candidates": len(output.candidates),
+        "empty_sources": cast(list[JsonValue], list(output.empty)),
     }
     store.write_stage(
         record.id,

@@ -1052,3 +1052,168 @@ def test_mathlib_state_counts_only_without_a_cap(store: RecordStore, tmp_path: P
         store3, judge("mathlib:Real.binEntropy_le_log_two", "same", "Real.log 2"), tmp_path
     )
     assert out.status == "not_found"
+
+
+# --- zero-hit searches (bead minilab-43f1e0) ---
+
+# The arXiv queries of smoke run smoke-itopt-3: each ANDs two phrases, and each
+# returned nothing, though "semi-log-convexity" alone finds Eldan-Lee.
+NARROW_QUERIES = json.dumps(
+    {
+        "arxiv": [
+            ["heat semigroup", "semi-log-convexity"],
+            ["heat flow", "log-semiconvexity"],
+            ["heat semigroup", "log-Hessian"],
+        ],
+        "mathoverflow": ["heat semigroup log semiconvexity sharp Hessian lower bound"],
+        "loogle": ["Real.log"],
+    }
+)
+
+
+def arxiv_expressions(net: Network) -> list[str]:
+    return [r.url.params["search_query"] for r in net.requests if r.url.host == "export.arxiv.org"]
+
+
+def narrow_routes(*, arxiv_finds: bool, mo_finds: bool) -> dict[tuple[str, str], Route]:
+    """arXiv finds papers only for `all:"semi-log-convexity"` alone, MathOverflow only for
+    "semi-log-convexity"; every other query finds nothing."""
+
+    def arxiv(request: httpx.Request) -> httpx.Response:
+        query = request.url.params["search_query"]
+        alone = query.startswith('(all:"semi-log-convexity")')
+        return httpx.Response(200, content=atom_feed("1410", 3 if alone and arxiv_finds else 0))
+
+    def mo_search(request: httpx.Request) -> httpx.Response:
+        found = mo_finds and request.url.params["q"] == "semi-log-convexity"
+        return httpx.Response(200, json={"items": [question(42)] if found else []})
+
+    routes = healthy_routes()
+    routes[("export.arxiv.org", "/api/query")] = arxiv
+    routes[("api.stackexchange.com", "/2.3/search/advanced")] = mo_search
+    routes[("api.stackexchange.com", "/2.3/questions/")] = lambda r: httpx.Response(
+        200, json={"items": []}
+    )
+    return routes
+
+
+def test_zero_hit_arxiv_query_retries_each_phrase_alone(store: RecordStore, tmp_path: Path) -> None:
+    routes = narrow_routes(arxiv_finds=True, mo_finds=True)
+    out, net, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=NARROW_QUERIES)
+    sent = arxiv_expressions(net)
+    # The three queries as written, then each distinct phrase alone, each sent once.
+    assert len(sent) == 3 + 5
+    assert len(set(sent)) == len(sent)
+    retried = [q for q in out.queries if q.source == "arxiv" and "retry" in q.detail]
+    assert [q.query for q in retried] == [
+        'all:"heat semigroup"',
+        'all:"semi-log-convexity"',
+        'all:"heat flow"',
+        'all:"log-semiconvexity"',
+        'all:"log-Hessian"',
+    ]
+    found = next(q for q in retried if q.query == 'all:"semi-log-convexity"')
+    assert found.hits == [f"arxiv:1410.{i:05d}" for i in range(3)]
+    assert "arxiv:1410.00000" in [c.key for c in out.candidates]
+    assert out.empty == []
+
+
+def test_a_query_that_finds_papers_is_not_retried(store: RecordStore, tmp_path: Path) -> None:
+    def arxiv(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=atom_feed("2001", 2))
+
+    routes = healthy_routes()
+    routes[("export.arxiv.org", "/api/query")] = arxiv
+    queries = json.dumps({"arxiv": [["a", "b"]], "mathoverflow": ["x"], "loogle": ["y"]})
+    out, net, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=queries)
+    assert len(arxiv_expressions(net)) == 1
+    assert not [q for q in out.queries if "retry" in q.detail]
+
+
+def test_phrase_retries_are_capped(store: RecordStore, tmp_path: Path) -> None:
+    routes = healthy_routes()
+    routes[("export.arxiv.org", "/api/query")] = lambda r: httpx.Response(
+        200, content=atom_feed("x", 0)
+    )
+    phrases = [[f"p{i}a", f"p{i}b", f"p{i}c", f"p{i}d"] for i in range(3)]
+    queries = json.dumps({"arxiv": phrases, "mathoverflow": ["x"], "loogle": ["y"]})
+    _, net, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=queries)
+    assert len(arxiv_expressions(net)) == 3 + lit_filter.MAX_RETRIES
+
+
+def test_empty_mathoverflow_retries_the_arxiv_phrases(store: RecordStore, tmp_path: Path) -> None:
+    routes = narrow_routes(arxiv_finds=True, mo_finds=True)
+    out, _, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=NARROW_QUERIES)
+    mo = [q for q in out.queries if q.source == "mathoverflow"]
+    assert mo[0].hits == []
+    retried = [q for q in mo if "retry" in q.detail]
+    assert "semi-log-convexity" in [q.query for q in retried]
+    assert "mathoverflow:q42" in [c.key for c in out.candidates]
+    assert "mathoverflow" not in out.empty
+
+
+def test_sources_empty_after_retries_are_flagged(store: RecordStore, tmp_path: Path) -> None:
+    routes = narrow_routes(arxiv_finds=False, mo_finds=False)
+    net, fakes, ledger = check(store, NOTHING_CLOSE, routes=routes)
+    for fake in fakes.values():
+        fake.queries = NARROW_QUERIES
+    out = run_literature_stage(
+        f"{RUN}.a",
+        ledger=ledger,
+        budget=ledger_budget(),
+        backends=fakes,
+        client=net.client(),
+        cache_dir=tmp_path / "pdf",
+    )
+    assert out.status == "not_found"
+    assert out.empty == ["arxiv", "mathoverflow"]
+    stage = store.load(f"{RUN}.a").stages[Stage.literature]
+    assert stage.data["empty_sources"] == ["arxiv", "mathoverflow"]
+    assert "No hits from arxiv, mathoverflow" in stage.notes
+
+
+def test_healthy_search_flags_nothing(store: RecordStore, tmp_path: Path) -> None:
+    out, _, _ = run_check(store, NOTHING_CLOSE, tmp_path)
+    assert out.status == "not_found"
+    assert out.empty == []
+    assert "No hits" not in out.notes
+
+
+def test_query_prompt_asks_for_short_queries() -> None:
+    prompt = lit_filter.queries_prompt(make_record())
+    assert "one or two" in prompt
+
+
+def test_hits_of_specific_queries_are_shown_first(store: RecordStore, tmp_path: Path) -> None:
+    """A query with few hits is specific, so all its hits come before a broad query's."""
+
+    def arxiv(request: httpx.Request) -> httpx.Response:
+        query = request.url.params["search_query"]
+        if "rare" in query:
+            return httpx.Response(200, content=atom_feed("1410", 3))
+        return httpx.Response(200, content=atom_feed("2001", 10))
+
+    routes = healthy_routes()
+    routes[("export.arxiv.org", "/api/query")] = arxiv
+    queries = json.dumps({"arxiv": [["broad"], ["rare"]], "mathoverflow": ["x"], "loogle": ["y"]})
+    out, _, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=queries)
+    shown = [c.key for c in out.candidates if c.source == "arxiv"]
+    assert shown[:3] == [f"arxiv:1410.{i:05d}" for i in range(3)]
+    assert len(shown) == lit_filter.MAX_ARXIV
+
+
+def test_mathoverflow_posts_of_specific_queries_come_first(
+    store: RecordStore, tmp_path: Path
+) -> None:
+    def mo_search(request: httpx.Request) -> httpx.Response:
+        if request.url.params["q"] == "rare":
+            return httpx.Response(200, json={"items": [question(7)]})
+        return httpx.Response(200, json={"items": [question(100 + i) for i in range(10)]})
+
+    routes = mo_routes([], [])
+    routes[("api.stackexchange.com", "/2.3/search/advanced")] = mo_search
+    queries = json.dumps({"arxiv": [["a"]], "mathoverflow": ["broad", "rare"], "loogle": ["y"]})
+    out, _, _ = run_check(store, NOTHING_CLOSE, tmp_path, routes=routes, queries=queries)
+    shown = [c.key for c in out.candidates if c.source == "mathoverflow"]
+    assert shown[0] == "mathoverflow:q7"
+    assert len(shown) == lit_filter.MAX_QUESTIONS
