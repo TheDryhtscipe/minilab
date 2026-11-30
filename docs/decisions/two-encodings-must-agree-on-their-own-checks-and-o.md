@@ -5,7 +5,7 @@ title: Two encodings must agree on their own checks and on each other, and an am
 type: decision
 scope: internal
 created_at: '2026-11-25T02:00:15.904636Z'
-updated_at: '2026-11-28T19:02:47.775903Z'
+updated_at: '2026-11-29T22:08:42.027664Z'
 ---
 
 # Two encodings must agree on their own checks and on each other, and an ambiguous record is sharpened as a child record
@@ -63,7 +63,22 @@ The first rule used 10^-ceil(p/2) with no digit floor. The adversarial review sh
 
 Two margins of opposite sign still agree when both are within 2 × 10^-(p - 10) of zero. Agreement cannot tell such margins apart. On the two smoke-run records, the encodings' enclosures had radii of about 1e-48 at 50 digits and 6e-59 at 60 digits, well inside the tolerance. Replayed with the rule, both records agree on all 200 samples.
 
-`_close` in `falsify/reformulate.py` still uses the sign test alone (minilab-d639be).
+### Equality cases in the reformulation check
+
+Bead minilab-d639be, 29 November 2026 (user decision). The falsifier's reformulation check (`_close` in `falsify/reformulate.py`) compares the original encoding's margin at a point with its margin after a round trip through the reformulation's maps. At an equality case, a margin of exactly 0 could come back as rounding noise, such as 1e-60. The check then refused a correct reformulation.
+
+The check has plain margins, not enclosures, so it uses an absolute window. Two margins that fail the sign and `rtol` test still match when both of these hold:
+
+- the window's digits p are at least `ZERO_MIN_DIGITS` (20);
+- both margins are at most 10^-(p - `ZERO_GUARD_DIGITS`) from zero.
+
+p always comes from the original sampler. For a round trip that starts at an original sample, p is that sample's precision. For one that starts at the reformulation's own sample, p is the highest precision of any original sample. So a reformulation cannot widen the window by sampling at fewer digits. It also cannot narrow the window, and refuse itself, by declaring more digits in its maps.
+
+Known limits:
+
+- Two margins of opposite sign inside the window match. A wrong reformulation costs little, because the falsifier certifies every kill in the original variables.
+- The window is absolute. A round trip moves a point by about |t| × 10^-p, so where the point's values are large, the noise can be larger than the window. The adversarial review measured a refusal at t = 10^12 at both 30 and 40 digits. The falsifier then loses that reformulation's search.
+- The window is an mpf value, so a margin exactly at its edge can fall either side.
 
 ### What happens after a disagreement
 

@@ -13,8 +13,9 @@ of the same claim, as a module run in the sandbox. Its class (bound to
 Before use, `check_reformulation` checks on `n` samples (half from each
 sampler) that the maps agree with the original margin: a round trip
 there-and-back keeps the point's validity and its margin, within `rtol`, and
-the new sampler reaches the original domain often enough. A reformulation that
-fails is refused and never searched.
+the new sampler reaches the original domain often enough. Near an equality
+case, two margins that are both very close to zero also match (see `_close`).
+A reformulation that fails is refused and never searched.
 
 An accepted one is searched with the original encoding's own margin and
 predicates at `back(y)`, so the search measures the original claim. A
@@ -34,6 +35,7 @@ import mpmath
 from pydantic import BaseModel, ConfigDict, Field
 
 from minilab.certify.result import working_digits
+from minilab.encoding.agree import ZERO_GUARD_DIGITS, ZERO_MIN_DIGITS
 from minilab.encoding.api import EncodingFactory, Instance
 from minilab.encoding.prompts import extract_source
 from minilab.encoding.sandbox import ALLOWED_MODULES, DEFAULT_TIMEOUT_S, Method
@@ -128,11 +130,25 @@ class ReformulatedEvaluator:
         return out
 
 
-def _close(a: mpmath.mpf, b: mpmath.mpf, rtol: float) -> bool:
-    """Same sign, and within `rtol` of each other relative to the larger."""
-    if (a > 0) != (b > 0) or (a < 0) != (b < 0):
+def _close(a: mpmath.mpf, b: mpmath.mpf, rtol: float, digits: int) -> bool:
+    """Say whether two margins match: the same sign and within `rtol`, or both near zero.
+
+    At an equality case, a round trip moves the point by rounding, so a margin
+    of exactly 0 can come back as 1e-60 or -3e-52. Those match when `digits`
+    is at least `ZERO_MIN_DIGITS` and both margins are at most
+    10^-(digits - ZERO_GUARD_DIGITS) from zero. The constants are those of
+    encoding agreement, but agreement bounds an enclosure at one point, and
+    this bounds two plain values at two points. So two margins of opposite
+    sign inside the window also match. The window is absolute: where the
+    point's values are large, the rounding noise of a round trip can be
+    larger than the window, and the reformulation is refused.
+    """
+    if (a > 0) == (b > 0) and (a < 0) == (b < 0) and abs(a - b) <= rtol * max(abs(a), abs(b)):
+        return True
+    if digits < ZERO_MIN_DIGITS:
         return False
-    return bool(abs(a - b) <= rtol * max(abs(a), abs(b)))
+    window = mpmath.mpf(10) ** -(digits - ZERO_GUARD_DIGITS)
+    return bool(abs(a) <= window and abs(b) <= window)
 
 
 def check_reformulation(
@@ -148,7 +164,11 @@ def check_reformulation(
     Half the samples come from the original sampler (x against back(there(x)))
     and half from the reformulation's (back(y) against back(there(back(y)))).
     Each round trip must keep the point's validity, and, where valid, its
-    margin within `rtol`. At least a quarter of the reformulation's samples
+    margin within `rtol` or, near an equality case, within the window of
+    `_close`. The window takes its digits from the original sampler, never
+    from a precision the reformulation declares: the original point's own
+    digits in the first half, and the most digits of any original sample in
+    the second. At least a quarter of the reformulation's samples
     must map back into the domain. Never raises for anything the reformulation
     does; raises SandboxUnavailable if the sandbox cannot run at all.
     """
@@ -160,6 +180,7 @@ def check_reformulation(
     xs = original.sample(seeds[:half])
     if any(x is None for x in xs):
         return MapCheck(accepted=False, reason="the original sampler failed")
+    sampled_digits = max(cast(Instance, x).precision_digits for x in xs)
     ys, error = ref.sample(seeds[half:])
     if error is not None:
         return MapCheck(accepted=False, reason=f"its sampler failed: {error}")
@@ -206,8 +227,9 @@ def check_reformulation(
             continue
         if e.valid and e.margin is not None and e2.margin is not None:
             compared += 1
+            digits = x.precision_digits if i < half else sampled_digits
             with working_digits(max(x.precision_digits, x2.precision_digits)):
-                if not _close(e.margin, e2.margin, rtol):
+                if not _close(e.margin, e2.margin, rtol, digits):
                     margin_gap = margin_gap or (
                         f"the round trip changes the margin {where}: "
                         f"{mpmath.nstr(e.margin, 12)} against {mpmath.nstr(e2.margin, 12)}"
