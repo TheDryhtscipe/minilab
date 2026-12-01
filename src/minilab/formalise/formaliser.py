@@ -361,7 +361,7 @@ _FORBIDDEN = [(word, _word(word)) for word in FORBIDDEN]
 _SORRY = _word("sorry")
 _MINILAB = re.compile(r"minilab", re.IGNORECASE)
 _IMPORT = re.compile(r"^\s*import\s+(\S+)", re.MULTILINE)
-_LET = re.compile(r"(?<![\w.'!?])(?:let|have)(?![\w'!?])")
+_LET = re.compile(r"(?<![\w.'!?])(?:let|have)I?(?![\w'!?])")
 _HEADER = re.compile(r"(?<![\w.'!?])(?:theorem|lemma)\s+" + re.escape(THEOREM) + r"(?![\w'!?.])")
 
 
@@ -369,7 +369,7 @@ def _statement_span(code: str, header_pattern: re.Pattern[str] = _HEADER) -> tup
     """Where `conjecture`'s statement starts, and where its `:=` is, in `code`.
 
     The `:=` is the first one after the header outside any brackets that no
-    `let` or `have` in the statement claims. `header_pattern` finds the
+    `let`, `have`, `letI`, or `haveI` in the statement claims. `header_pattern` finds the
     header (by default `conjecture`'s).
     """
     header = header_pattern.search(code)
@@ -394,8 +394,11 @@ def _statement_span(code: str, header_pattern: re.Pattern[str] = _HEADER) -> tup
 
 
 def statement_end(code: str) -> int | None:
-    """Where `conjecture`'s `:=` is in `code`, which has no comments; or None."""
-    span = _statement_span(code)
+    """Where `conjecture`'s `:=` is in `code`, which has no comments; or None.
+
+    Strings are skipped, as in `sorry_proof_span`.
+    """
+    span = _statement_span(_scan(code)[1])
     return None if span is None else span[1]
 
 

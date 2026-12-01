@@ -156,6 +156,8 @@ def audit_reply(**kinds: str) -> str:
 
 # --- the Comparator gate ---
 
+GATE_HOLD = "the Comparator gate did not accept the proof: "
+
 
 def judged(accepted: bool = True, reasons: list[str] | None = None) -> Judgement:
     return Judgement(
@@ -174,6 +176,7 @@ class FakeJudge:
         self.calls: list[tuple[str, str, frozenset[str]]] = []
         self.result = judged()
         self.timeout: LeanTimeout | None = None
+        self.error: Exception | None = None
 
     def __call__(
         self,
@@ -185,6 +188,8 @@ class FakeJudge:
         project: Path | None = None,
     ) -> Judgement:
         self.calls.append((challenge, solution, frozenset(permitted_axioms)))
+        if self.error is not None:
+            raise self.error
         if self.timeout is not None:
             return Judgement(
                 accepted=False, timed_out=True, reasons=[], report=None, seconds=timeout_s
@@ -772,8 +777,6 @@ def test_added_hypothesis_with_changed_conclusion_is_refused(store: RecordStore)
     assert calls(backends, "audit") == []
 
 
-
-
 # --- the Comparator gate in the stage ---
 
 
@@ -807,7 +810,7 @@ def test_comparator_rejection_holds_the_record_with_its_report(
     data = saved.stages[Stage.prover].data
     assert data["proved"] is False and data["held"] is True
     reasons = cast(list[JsonValue], data["hold_reasons"])
-    assert any("Comparator rejected" in str(r) and "'g'" in str(r) for r in reasons)
+    assert any(str(r).startswith(GATE_HOLD) and "'g'" in str(r) for r in reasons), reasons
     verdict = data["comparator"]
     assert isinstance(verdict, dict) and verdict["accepted"] is False
     assert verdict["report"] == {"judgement": "rejected"}
@@ -824,6 +827,42 @@ def test_comparator_time_out_writes_nothing(store: RecordStore, fake_judge: Fake
         run_stage(store, record, backends)
     assert path.read_bytes() == before
     assert Stage.prover not in store.load(record.id).stages
+
+
+def test_killed_judge_writes_nothing(store: RecordStore, fake_judge: FakeJudge) -> None:
+    fake_judge.error = comparator.JudgeFailed("compiling the solution was killed by signal 9")
+    record = screened_record(store, NEEDS_INDUCTION)
+    path = store.root / "runs" / RUN / "records" / f"{record.id}.json"
+    before = path.read_bytes()
+    backends = fakes({Family.claude: {"prove": [lean_block(INDUCTION_PROOF)]}})
+    with pytest.raises(comparator.JudgeFailed, match="signal 9"):
+        run_stage(store, record, backends)
+    assert path.read_bytes() == before
+    assert Stage.prover not in store.load(record.id).stages
+
+
+def test_weakened_proof_without_a_challenge_is_held_unjudged(
+    store: RecordStore, fake_judge: FakeJudge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_end(code: str) -> int | None:
+        return None
+
+    monkeypatch.setattr(loop, "statement_end", no_end)
+    record = screened_record(store, FALSE)
+    backends = fakes(
+        {
+            Family.claude: {"prove": [lean_block(WEAKENED)]},
+            Family.codex: {"audit": [audit_reply(hx="matches", h1="weakening")]},
+        }
+    )
+    result = run_stage(store, record, backends)
+    assert result is not None and result.weakened and result.held and not result.proved
+    assert fake_judge.calls == []
+    assert any(
+        r.startswith(GATE_HOLD) and "could not be built" in r for r in result.hold_reasons
+    ), result.hold_reasons
+    verdict = store.load(record.id).stages[Stage.prover].data["comparator"]
+    assert isinstance(verdict, dict) and verdict["accepted"] is False
 
 
 def test_weakened_proof_is_judged_against_its_restated_challenge(
@@ -860,7 +899,7 @@ def test_rejected_weakened_proof_says_so(store: RecordStore, fake_judge: FakeJud
     )
     result = run_stage(store, record, backends)
     assert result is not None and result.held and not result.proved
-    assert any("Comparator rejected" in r for r in result.hold_reasons)
+    assert any(r.startswith(GATE_HOLD) for r in result.hold_reasons), result.hold_reasons
 
 
 def test_no_proof_is_not_judged(store: RecordStore, fake_judge: FakeJudge) -> None:

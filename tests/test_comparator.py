@@ -9,7 +9,13 @@ Lean.
 """
 
 import json
+import os
+import signal
+import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 from pydantic import JsonValue
@@ -100,6 +106,23 @@ def test_changed_definition_that_prints_the_same_is_rejected() -> None:
     assert any("sqGap" in r for r in result.reasons), result.reasons
 
 
+def test_proof_using_a_private_definition_is_accepted() -> None:
+    # A private name carries its module's name, so both sides must compile
+    # under the same module name for an honest proof to match.
+    challenge = DEF_CHALLENGE.replace("def sqGap", "private def sqGap")
+    solution = challenge.replace("sorry", "unfold sqGap\n  positivity")
+    result = run(challenge, solution)
+    assert result.accepted, result.reasons
+
+
+def test_changed_private_definition_is_rejected() -> None:
+    challenge = DEF_CHALLENGE.replace("def sqGap", "private def sqGap")
+    solution = DEF_SOLUTION.replace("def sqGap", "private def sqGap")
+    result = run(challenge, solution)
+    assert not result.accepted and not result.timed_out
+    assert any("sqGap" in r for r in result.reasons), result.reasons
+
+
 def test_added_axiom_is_rejected() -> None:
     result = run(CHALLENGE, AXIOM_SOLUTION)
     assert not result.accepted and not result.timed_out
@@ -124,10 +147,134 @@ def test_a_solution_that_does_not_compile_is_rejected() -> None:
     assert any("solution did not compile" in r for r in result.reasons), result.reasons
 
 
-def test_time_limit_is_not_a_verdict() -> None:
+def test_time_limit_is_not_a_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    killed: list[int] = []
+    real_killpg = os.killpg
+
+    def killpg(pid: int, sig: int) -> None:
+        killed.append(sig)
+        real_killpg(pid, sig)
+
+    monkeypatch.setattr(comparator.os, "killpg", killpg)
     result = judge(CHALLENGE, SOLUTION, permitted_axioms=STANDARD_AXIOMS, timeout_s=0.5)
     assert result.timed_out and not result.accepted
     assert result.reasons == [] and result.report is None
+    # The limit starts after the guard's build, so it ends a running step.
+    assert killed == [signal.SIGKILL]
+
+
+def test_a_step_can_write_only_its_own_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The exports and the report sit at the top of the work directory; a step
+    # that could write there could swap the challenge for the solution.
+    monkeypatch.setattr(comparator.tempfile, "tempdir", str(tmp_path))
+    made: list[Path] = []
+    real_mkdtemp = comparator.tempfile.mkdtemp
+    real_sandbox = comparator.sandbox
+    real_rmtree = comparator.shutil.rmtree
+
+    def mkdtemp(prefix: str | None = None) -> str:
+        path = real_mkdtemp(prefix=prefix)
+        made.append(Path(path))
+        return path
+
+    def planting(project: Path, lake: Path, writable: Path | None = None) -> list[str]:
+        script = f"echo planted > {made[0]}/planted; exit 1"
+        return [*real_sandbox(project, lake, writable), "sh", "-c", script, "sh"]
+
+    def keep(path: str | Path, ignore_errors: bool = False) -> None:
+        pass
+
+    monkeypatch.setattr(comparator.tempfile, "mkdtemp", mkdtemp)
+    monkeypatch.setattr(comparator, "sandbox", planting)
+    monkeypatch.setattr(comparator.shutil, "rmtree", keep)
+    try:
+        result = run(CHALLENGE, SOLUTION)
+        assert not result.accepted
+        assert result.reasons[0].startswith("the challenge did not compile"), result.reasons
+        assert len(made) == 1 and made[0].is_dir()
+        assert not (made[0] / "planted").exists()
+    finally:
+        for path in made:
+            real_rmtree(path, ignore_errors=True)
+
+
+# --- steps that end without a verdict ---
+
+
+def sandbox_running(*command: str) -> Callable[..., list[str]]:
+    """A stand-in for the sandbox that runs `command` in place of each step."""
+
+    def fake(project: Path, lake: Path, writable: Path | None = None) -> list[str]:
+        return list(command)
+
+    return fake
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("sh", "-c", "kill -9 $$", "sh"),
+        ("bwrap", "--dev-bind", "/", "/", "--", "sh", "-c", "kill -9 $$", "sh"),
+    ],
+    ids=["direct", "under-bwrap"],
+)
+def test_step_killed_by_a_signal_is_not_a_verdict(
+    monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...]
+) -> None:
+    monkeypatch.setattr(comparator, "sandbox", sandbox_running(*command))
+    with pytest.raises(Exception, match="killed by signal 9") as raised:
+        run(CHALLENGE, SOLUTION)
+    assert isinstance(raised.value, comparator.JudgeFailed)
+    assert "compiling the challenge" in str(raised.value)
+
+
+def test_step_that_cannot_start_raises_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(comparator, "sandbox", sandbox_running("/nonexistent/minilab-bwrap", "--"))
+    with pytest.raises(LeanUnavailable, match="could not start"):
+        run(CHALLENGE, SOLUTION)
+
+
+def _running(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, IndexError):
+        return False
+    return state != "Z"
+
+
+def test_interrupt_kills_the_running_step_and_its_children(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pid_file = tmp_path / "pid"
+    script = f"sleep 60 & echo $! > {pid_file}; wait"
+    monkeypatch.setattr(comparator, "sandbox", sandbox_running("sh", "-c", script, "sh"))
+    real_wait = subprocess.Popen[bytes].wait
+
+    def wait(self: "subprocess.Popen[bytes]", timeout: float | None = None) -> int:
+        # Only the step's own wait: the guard's build waits with a time-out too.
+        if timeout is None or script not in cast(list[str], self.args):
+            return real_wait(self, timeout)
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text().strip():
+                break
+            time.sleep(0.1)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "wait", wait)
+    with pytest.raises(KeyboardInterrupt):
+        run(CHALLENGE, SOLUTION)
+    child = int(pid_file.read_text())
+    try:
+        for _ in range(50):
+            if not _running(child):
+                break
+            time.sleep(0.1)
+        assert not _running(child)
+    finally:
+        if _running(child):
+            os.kill(child, signal.SIGKILL)
 
 
 def test_missing_leanexport_raises_unavailable(
@@ -213,6 +360,20 @@ def test_report_that_was_not_sandboxed_is_not_accepted() -> None:
     result = read_report(0, text, seconds=1.0)
     assert not result.accepted
     assert any("sandbox" in r for r in result.reasons)
+
+
+def test_accepted_judgement_needs_the_statement_and_axiom_checks() -> None:
+    ok, skipped = ("success", ""), ("skipped", "")
+    cases = [
+        ("compare_statements", report("accepted", compare_statements=skipped, check_axioms=ok)),
+        ("compare_statements", report("accepted", check_axioms=ok)),
+        ("check_axioms", report("accepted", compare_statements=ok, check_axioms=skipped)),
+        ("check_axioms", report("accepted", compare_statements=ok)),
+    ]
+    for name, text in cases:
+        result = read_report(0, text, seconds=1.0)
+        assert not result.accepted
+        assert any(name in r for r in result.reasons), (name, result.reasons)
 
 
 def test_accepted_judgement_with_a_failing_exit_code_is_not_accepted() -> None:

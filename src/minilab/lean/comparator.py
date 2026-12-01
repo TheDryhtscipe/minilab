@@ -17,7 +17,9 @@ exports itself and hands them over (`--challenge-from-export`,
 `--solution-from-export`):
 
 1. Each file, with `import Minilab.Guard` put first as the Lean runner does,
-   is compiled to an `.olean` with `lake env lean -o`.
+   is compiled to an `.olean` with `lake env lean -o`, as the module
+   `Conjecture` (`MODULE`) in a directory of its own. Both use the one
+   module name because a private name carries its module's name.
 2. `leanexport` exports `conjecture` and the constants Lean's kernel treats
    as built in (`KERNEL_CONSTANTS`). Comparator compares the constants that
    both exports name, so an export without them fails with
@@ -26,18 +28,23 @@ exports itself and hands them over (`--challenge-from-export`,
 3. `lake comparator --json` judges the two exports in a directory that
    holds `comparator.json` and the project's `lean-toolchain`.
 
-Steps 1 and 2 run under the Lean runner's bwrap sandbox, with only the work
-directory writable: both load files the model wrote. Step 3 runs outside
-it, because bwrap cannot start inside bwrap here, and Comparator runs its
-own bwrap sandbox for the kernel. A report that says it was not sandboxed
-is never an acceptance.
+Steps 1 and 2 run under the Lean runner's bwrap sandbox: both load files
+the model wrote. Each step can write only its own file's directory, and
+sees nothing else of the gate's work directory. The challenge is exported
+before the solution is compiled. The exports, `comparator.json`, and the
+report sit at the top of the work directory, which no sandbox can write,
+and each is created new by the gate. Step 3 runs outside our sandbox,
+because bwrap cannot start inside bwrap here, and Comparator runs its own
+bwrap sandbox for the kernel. A report that says it was not sandboxed is
+never an acceptance.
 
-A time-out is never a verdict (`timed_out`). A missing `leanexport`, `lake`,
-or bwrap, or Comparator unable to start (exit code 2), raises
-`LeanUnavailable`. Anything else that keeps Comparator from accepting is a
-rejection with reasons: a file that did not compile or export, a failed
-step, or a report that could not be read. The work directory, with its
-exports of 27 to 47 MB, is deleted when the gate ends.
+A time-out is never a verdict (`timed_out`), and nor is a step killed by a
+signal, such as running out of memory (`JudgeFailed`). A missing
+`leanexport`, `lake`, or bwrap, or Comparator unable to start (exit code
+2), raises `LeanUnavailable`. Anything else that keeps Comparator from
+accepting is a rejection with reasons: a file that did not compile or
+export, a failed step, or a report that could not be read. The work
+directory, with its exports of 27 to 47 MB, is deleted when the gate ends.
 """
 
 import json
@@ -68,6 +75,7 @@ __all__ = [
     "DEFAULT_JUDGE_TIMEOUT_S",
     "KERNEL_CONSTANTS",
     "Judgement",
+    "JudgeFailed",
     "judge",
     "read_report",
 ]
@@ -114,11 +122,25 @@ KERNEL_CONSTANTS: tuple[str, ...] = (
 )
 """The constants Lean's kernel treats as built in, on Lean 4.37.0-rc1."""
 
-CHALLENGE_MODULE = "Challenge"
-SOLUTION_MODULE = "Solution"
+MODULE = "Conjecture"
+"""The module both files compile as. A private name carries its module's
+name, so the challenge and the solution must share one."""
 
 # Comparator's exit code when it could not start.
 _CANNOT_START = 2
+
+# The report steps an acceptance needs to have succeeded, besides the kernels.
+_REQUIRED_STEPS = ("compare_statements", "check_axioms")
+
+# A process bwrap ran that a signal killed exits with this plus the signal.
+_SIGNAL_BASE = 128
+
+
+class JudgeFailed(Exception):
+    """A signal killed a step of the gate (running out of memory, say).
+
+    Not a verdict: nothing was judged, and the gate can run again.
+    """
 
 
 class Judgement(BaseModel):
@@ -172,26 +194,31 @@ def _output_text(step: JsonValue) -> str:
     return ""
 
 
+def _reason(head: str, text: str) -> str:
+    return _clip(f"{head}: {text}" if text else head)
+
+
 def _failed_steps(body: dict[str, JsonValue]) -> list[str]:
     reasons: list[str] = []
     for name, step in body.items():
         if name in ("config", "kernel_reports") or not isinstance(step, dict):
             continue
         if step.get("judgement") not in ("success", "skipped"):
-            reasons.append(_clip(f"{name}: {_output_text(step)}".rstrip(": ")))
+            reasons.append(_reason(name, _output_text(step)))
     kernels = body.get("kernel_reports")
     if isinstance(kernels, dict):
         for name, step in kernels.items():
             if isinstance(step, dict) and step.get("judgement") not in ("success", "skipped"):
-                reasons.append(_clip(f"kernel {name}: {_output_text(step)}".rstrip(": ")))
+                reasons.append(_reason(f"kernel {name}", _output_text(step)))
     return reasons
 
 
 def read_report(code: int, stdout: str, *, seconds: float) -> Judgement:
     """Read `lake comparator --json`'s exit code and output.
 
-    Accepted only if the exit code is 0, the judgement is `accepted`, and the
-    report says Comparator ran sandboxed. Raise LeanUnavailable on exit
+    Accepted only if the exit code is 0, the judgement is `accepted`, the
+    report says Comparator ran sandboxed, and the statement comparison, the
+    axiom check, and every kernel succeeded. Raise LeanUnavailable on exit
     code 2: Comparator could not start, so nothing was judged.
     """
     if code == _CANNOT_START:
@@ -225,6 +252,13 @@ def read_report(code: int, stdout: str, *, seconds: float) -> Judgement:
         )
     ):
         reasons.append("Comparator reported `accepted` but not every kernel checked the proof")
+    body = cast(dict[str, JsonValue], report["report"])
+    for name in _REQUIRED_STEPS:
+        step = body.get(name)
+        if judgement == "accepted" and not (
+            isinstance(step, dict) and step.get("judgement") == "success"
+        ):
+            reasons.append(f"Comparator reported `accepted` but its {name} step did not succeed")
     if code != 0 and judgement == "accepted":
         reasons.append(f"Comparator reported `accepted` but exited with code {code}")
     return Judgement(
@@ -246,36 +280,80 @@ class _Timeout(Exception):
     pass
 
 
+def _create(path: Path) -> int:
+    """Open a new file for writing; never an existing file or a symlink."""
+    return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+
+
+def _write_new(path: Path, text: str) -> None:
+    with os.fdopen(_create(path), "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def _killed_by(code: int) -> int | None:
+    """The signal that killed a step, or None if it exited.
+
+    Python gives a negative code for a process a signal killed; bwrap
+    passes on its child's death by a signal as 128 plus the signal.
+    """
+    if code < 0:
+        return -code
+    if _SIGNAL_BASE < code < _SIGNAL_BASE + 32:
+        return code - _SIGNAL_BASE
+    return None
+
+
+def _kill(proc: "subprocess.Popen[bytes]") -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
 def _run(
-    args: Sequence[str], *, cwd: Path, env: dict[str, str], deadline: float, stdout: Path | None
+    args: Sequence[str],
+    *,
+    step: str,
+    cwd: Path,
+    env: dict[str, str],
+    deadline: float,
+    stdout: Path | None,
 ) -> tuple[int, str]:
     """Run `args` until `deadline`; give its exit code and its output, clipped.
 
-    With `stdout`, the standard output goes to that file and only the standard
-    error is given. Raise _Timeout, after killing the process group, at the
-    deadline.
+    With `stdout`, a new file, the standard output goes there and only the
+    standard error is given. Raise _Timeout at the deadline, JudgeFailed if
+    a signal killed the step (`step` names it), and LeanUnavailable if it
+    could not start. On any of these, and on any exception while it runs,
+    its whole process group is killed first.
     """
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise _Timeout
     with tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as captured:
-        out_handle = open(stdout, "wb") if stdout is not None else captured  # noqa: SIM115
+        out_handle = os.fdopen(_create(stdout), "wb") if stdout is not None else captured
         try:
-            proc = subprocess.Popen(
-                list(args),
-                cwd=cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=out_handle,
-                stderr=err,
-                env=env,
-                start_new_session=True,
-            )
+            try:
+                proc = subprocess.Popen(
+                    list(args),
+                    cwd=cwd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=out_handle,
+                    stderr=err,
+                    env=env,
+                    start_new_session=True,
+                )
+            except OSError as exc:
+                raise LeanUnavailable(f"{step}: {args[0]} could not start: {exc}") from exc
             try:
                 code = proc.wait(timeout=remaining)
             except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
+                _kill(proc)
                 raise _Timeout from None
+            except BaseException:
+                _kill(proc)
+                raise
         finally:
             if stdout is not None:
                 out_handle.close()
@@ -283,18 +361,87 @@ def _run(
         for stream in (captured, err):
             stream.seek(0)
             parts.append(stream.read(16 * 1024**2))
-    return code, b"\n".join(parts).decode("utf-8", "replace").strip()
+    text = b"\n".join(parts).decode("utf-8", "replace").strip()
+    killed = _killed_by(code)
+    if killed is not None:
+        raise JudgeFailed(_reason(f"{step} was killed by signal {killed} (exit code {code})", text))
+    return code, text
 
 
 def _config(permitted_axioms: Iterable[str]) -> str:
     return json.dumps(
         {
-            "challenge_module": CHALLENGE_MODULE,
-            "solution_module": SOLUTION_MODULE,
+            "challenge_module": MODULE,
+            "solution_module": MODULE,
             "theorem_names": [THEOREM],
             "permitted_axioms": sorted(permitted_axioms),
         }
     )
+
+
+def _export(
+    side: str,
+    source: str,
+    *,
+    work: Path,
+    project: Path,
+    lake: Path,
+    env: dict[str, str],
+    deadline: float,
+) -> str | None:
+    """Compile `source` and export it to `work/<side>.export`; or say why not.
+
+    Both steps run in the sandbox with only `work/<side>` writable. The
+    export file is opened here, outside the sandbox, so the step cannot
+    choose where it goes.
+    """
+    side_dir = work / side
+    olean = side_dir / "olean"
+    olean.mkdir(parents=True)
+    source_file = side_dir / f"{MODULE}.lean"
+    body = source if source.endswith("\n") else source + "\n"
+    _write_new(source_file, IMPORT_GUARD + body)
+    code, out = _run(
+        [
+            *sandbox(project, lake, side_dir),
+            str(lake),
+            "env",
+            "lean",
+            f"--root={side_dir}",
+            "-o",
+            str(olean / f"{MODULE}.olean"),
+            str(source_file),
+        ],
+        step=f"compiling the {side}",
+        cwd=project,
+        env=env,
+        deadline=deadline,
+        stdout=None,
+    )
+    if code != 0:
+        return _reason(f"the {side} did not compile (exit code {code})", out)
+    code, out = _run(
+        [
+            *sandbox(project, lake, side_dir),
+            "env",
+            f"LEAN_PATH={olean}",
+            str(lake),
+            "env",
+            "leanexport",
+            MODULE,
+            "--",
+            THEOREM,
+            *KERNEL_CONSTANTS,
+        ],
+        step=f"exporting the {side}",
+        cwd=project,
+        env=env,
+        deadline=deadline,
+        stdout=work / f"{side}.export",
+    )
+    if code != 0:
+        return _reason(f"the {side} did not export (exit code {code})", out)
+    return None
 
 
 def judge(
@@ -307,16 +454,19 @@ def judge(
 ) -> Judgement:
     """Judge `solution` against `challenge`, as the module describes.
 
-    Raise LeanUnavailable if Lean, `leanexport`, bwrap, or Comparator cannot
-    be run at all.
+    `timeout_s` covers the compiles, the exports, and the judgement; not the
+    check of the Lean project and the guard's build before them. Raise
+    LeanUnavailable if Lean, `leanexport`, bwrap, or Comparator cannot be
+    run at all, and JudgeFailed if a signal killed a step.
     """
     start = time.monotonic()
-    deadline = start + timeout_s
     project = lean_project() if project is None else project
     lake = prepare(project)
     if not (_toolchain_bin(project) / "leanexport").exists():
         raise LeanUnavailable(f"leanexport is not in {_toolchain_bin(project)}")
     env = lean_env(lake)
+    toolchain = (project / "lean-toolchain").read_text(encoding="utf-8")
+    deadline = time.monotonic() + timeout_s
     work = Path(tempfile.mkdtemp(prefix="minilab-judge-"))
 
     def rejected(reason: str) -> Judgement:
@@ -329,71 +479,35 @@ def judge(
         )
 
     try:
-        olean = work / "olean"
-        olean.mkdir()
-        modules = ((CHALLENGE_MODULE, challenge), (SOLUTION_MODULE, solution))
-        for module, source in modules:
-            body = source if source.endswith("\n") else source + "\n"
-            (work / f"{module}.lean").write_text(IMPORT_GUARD + body, encoding="utf-8")
-            code, out = _run(
-                [
-                    *sandbox(project, lake, work),
-                    str(lake),
-                    "env",
-                    "lean",
-                    f"--root={work}",
-                    "-o",
-                    str(olean / f"{module}.olean"),
-                    str(work / f"{module}.lean"),
-                ],
-                cwd=project,
-                env=env,
-                deadline=deadline,
-                stdout=None,
+        # The challenge is compiled and exported before the solution's file
+        # is written, and neither step can see the other's directory.
+        for side, source in (("challenge", challenge), ("solution", solution)):
+            failure = _export(
+                side, source, work=work, project=project, lake=lake, env=env, deadline=deadline
             )
-            if code != 0:
-                return rejected(f"the {module.lower()} did not compile: {out}")
-        for module, _ in modules:
-            code, out = _run(
-                [
-                    *sandbox(project, lake, work),
-                    "env",
-                    f"LEAN_PATH={olean}",
-                    str(lake),
-                    "env",
-                    "leanexport",
-                    module,
-                    "--",
-                    THEOREM,
-                    *KERNEL_CONSTANTS,
-                ],
-                cwd=project,
-                env=env,
-                deadline=deadline,
-                stdout=work / f"{module}.export",
-            )
-            if code != 0:
-                return rejected(f"the {module.lower()} did not export: {out}")
-        (work / "comparator.json").write_text(_config(permitted_axioms), encoding="utf-8")
-        shutil.copyfile(project / "lean-toolchain", work / "lean-toolchain")
+            if failure is not None:
+                return rejected(failure)
+        _write_new(work / "comparator.json", _config(permitted_axioms))
+        _write_new(work / "lean-toolchain", toolchain)
         code, out = _run(
             [
                 str(lake),
                 "comparator",
                 "--challenge-from-export",
-                f"{CHALLENGE_MODULE}.export",
+                "challenge.export",
                 "--solution-from-export",
-                f"{SOLUTION_MODULE}.export",
+                "solution.export",
                 "--json",
             ],
+            step="lake comparator",
             cwd=work,
             env=env,
             deadline=deadline,
             stdout=work / "report.json",
         )
-        stdout = (work / "report.json").read_text(encoding="utf-8", errors="replace")
+        printed = (work / "report.json").read_text(encoding="utf-8", errors="replace")
         return read_report(
-            code, stdout if stdout.strip() else out, seconds=time.monotonic() - start
+            code, printed if printed.strip() else out, seconds=time.monotonic() - start
         )
     except _Timeout:
         return Judgement(

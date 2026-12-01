@@ -70,6 +70,7 @@ from minilab.formalise.stage import run_formaliser_stage
 from minilab.generate.core import GENERATOR_FAMILIES
 from minilab.generate.plain import generate_plain
 from minilab.generate.structured import generate_structured
+from minilab.lean.comparator import JudgeFailed
 from minilab.lean.runner import LeanUnavailable
 from minilab.ledger import Ledger
 from minilab.literature.filter import LiteratureUnchecked, run_literature_stage
@@ -163,6 +164,7 @@ SKIP_RECORD: tuple[type[BaseException], ...] = (
     CertificationFailed,
     CertificateUnavailable,
     LeanTimeout,
+    JudgeFailed,
     NoChecker,
     NoFormaliser,
 )

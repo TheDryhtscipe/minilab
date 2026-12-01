@@ -61,13 +61,14 @@ minilab-880beb, 2026-11-26):
 
 - a proof as stated, that Comparator accepts, of a formalisation the
   formaliser stage did not flag (`hold_reasons`): `proved`;
-- a proof that needed added hypotheses, a proof Comparator rejected, or a
-  proof of a flagged formalisation: the record stays `survived`, held for
+- a proof that needed added hypotheses, a proof the gate did not accept,
+  or a proof of a flagged formalisation: the record stays `survived`, held for
   the user's review with the proof and the reasons;
 - no proof: the status does not change.
 
 A Comparator time-out is not a verdict: the stage raises `LeanTimeout` and
-writes nothing, so the prover can run again.
+writes nothing, so the prover can run again. Nor is a gate step killed by a
+signal: `JudgeFailed` passes up, and the stage writes nothing.
 
 A record the triviality screen held (it found a proof, but the formalisation
 was flagged) or did not screen is skipped: the stage says why, and no model
@@ -556,7 +557,7 @@ def run_prover_stage(
     `stopped`, and `comparator` (the `Judgement`, with Comparator's report,
     or None if no proof was judged). A model failure, a spent pair budget, a
     Lean time-out on the re-check, Lean timing out on every proof attempt,
-    or Comparator timing out raises,
+    Comparator timing out, or a gate step killed by a signal raises,
     leaving the record unchanged (the ledger still holds each finished
     call's charge). Return the result, or None if the
     record was skipped.
@@ -632,7 +633,8 @@ def run_prover_stage(
                     "held": True,
                     "hold_reasons": [
                         *result.hold_reasons,
-                        "Comparator rejected the proof: " + "; ".join(verdict.reasons),
+                        "the Comparator gate did not accept the proof: "
+                        + "; ".join(verdict.reasons),
                     ],
                 }
             )
