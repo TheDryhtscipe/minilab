@@ -29,8 +29,9 @@ exports itself and hands them over (`--challenge-from-export`,
    holds `comparator.json` and the project's `lean-toolchain`.
 
 Steps 1 and 2 run under the Lean runner's bwrap sandbox: both load files
-the model wrote. Each step can write only its own file's directory, and
-sees nothing else of the gate's work directory. The challenge is exported
+the model wrote. Each step can write only its own file's directory (and a
+private /tmp that is thrown away). The export step finds its own `.olean`
+before any other on `LEAN_PATH`. The challenge is exported
 before the solution is compiled. The exports, `comparator.json`, and the
 report sit at the top of the work directory, which no sandbox can write,
 and each is created new by the gate. Step 3 runs outside our sandbox,
@@ -132,6 +133,12 @@ _CANNOT_START = 2
 # The report steps an acceptance needs to have succeeded, besides the kernels.
 _REQUIRED_STEPS = ("compare_statements", "check_axioms")
 
+# Comparator's JSON report keeps a kernel's output but not its exit code.
+_SILENT_KERNEL = (
+    "failed with no output. Comparator's report does not give the exit code, so the "
+    "kernel may have been killed (out of memory, say) rather than have rejected the proof"
+)
+
 # A process bwrap ran that a signal killed exits with this plus the signal.
 _SIGNAL_BASE = 128
 
@@ -209,7 +216,8 @@ def _failed_steps(body: dict[str, JsonValue]) -> list[str]:
     if isinstance(kernels, dict):
         for name, step in kernels.items():
             if isinstance(step, dict) and step.get("judgement") not in ("success", "skipped"):
-                reasons.append(_reason(f"kernel {name}", _output_text(step)))
+                text = _output_text(step) or _SILENT_KERNEL
+                reasons.append(_reason(f"kernel {name}", text))
     return reasons
 
 
@@ -423,11 +431,13 @@ def _export(
     code, out = _run(
         [
             *sandbox(project, lake, side_dir),
-            "env",
-            f"LEAN_PATH={olean}",
             str(lake),
             "env",
-            "leanexport",
+            "sh",
+            "-c",
+            # `lake env` puts its own paths first; this side's olean goes first.
+            'LEAN_PATH="$0:$LEAN_PATH" exec leanexport "$@"',
+            str(olean),
             MODULE,
             "--",
             THEOREM,

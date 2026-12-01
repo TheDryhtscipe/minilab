@@ -150,12 +150,20 @@ def test_a_solution_that_does_not_compile_is_rejected() -> None:
 def test_time_limit_is_not_a_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
     killed: list[int] = []
     real_killpg = os.killpg
+    real_prepare = comparator.prepare
 
     def killpg(pid: int, sig: int) -> None:
         killed.append(sig)
         real_killpg(pid, sig)
 
+    def slow_prepare(project: Path) -> Path:
+        # The guard's build is cached per process; stand in for a cold one.
+        lake = real_prepare(project)
+        time.sleep(1.0)
+        return lake
+
     monkeypatch.setattr(comparator.os, "killpg", killpg)
+    monkeypatch.setattr(comparator, "prepare", slow_prepare)
     result = judge(CHALLENGE, SOLUTION, permitted_axioms=STANDARD_AXIOMS, timeout_s=0.5)
     assert result.timed_out and not result.accepted
     assert result.reasons == [] and result.report is None
@@ -167,9 +175,12 @@ def test_a_step_can_write_only_its_own_directory(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # The exports and the report sit at the top of the work directory; a step
-    # that could write there could swap the challenge for the solution.
+    # that could write there could swap the challenge for the solution. Each
+    # of the four steps tries to write there and into the other side's
+    # directory, then runs as normal.
     monkeypatch.setattr(comparator.tempfile, "tempdir", str(tmp_path))
     made: list[Path] = []
+    tried: list[Path | None] = []
     real_mkdtemp = comparator.tempfile.mkdtemp
     real_sandbox = comparator.sandbox
     real_rmtree = comparator.shutil.rmtree
@@ -180,7 +191,16 @@ def test_a_step_can_write_only_its_own_directory(
         return path
 
     def planting(project: Path, lake: Path, writable: Path | None = None) -> list[str]:
-        script = f"echo planted > {made[0]}/planted; exit 1"
+        tried.append(writable)
+        work = made[0]
+        side = "unknown" if writable is None else writable.name
+        other = "solution" if side == "challenge" else "challenge"
+        script = (
+            f"{{ echo x > {work}/planted-{side}; }} 2>/dev/null; "
+            f"{{ mkdir -p {work}/{other} && "
+            f"echo x > {work}/{other}/planted-{side}; }} 2>/dev/null; "
+            'exec "$@"'
+        )
         return [*real_sandbox(project, lake, writable), "sh", "-c", script, "sh"]
 
     def keep(path: str | Path, ignore_errors: bool = False) -> None:
@@ -191,10 +211,11 @@ def test_a_step_can_write_only_its_own_directory(
     monkeypatch.setattr(comparator.shutil, "rmtree", keep)
     try:
         result = run(CHALLENGE, SOLUTION)
-        assert not result.accepted
-        assert result.reasons[0].startswith("the challenge did not compile"), result.reasons
-        assert len(made) == 1 and made[0].is_dir()
-        assert not (made[0] / "planted").exists()
+        assert result.accepted, result.reasons
+        assert len(made) == 1
+        work = made[0]
+        assert tried == [work / "challenge"] * 2 + [work / "solution"] * 2
+        assert sorted(p.name for p in work.rglob("planted-*")) == []
     finally:
         for path in made:
             real_rmtree(path, ignore_errors=True)
@@ -353,6 +374,18 @@ def test_failed_kernel_is_a_reason() -> None:
     result = read_report(1, json.dumps(data), seconds=1.0)
     assert not result.accepted
     assert result.reasons == ["kernel Lean default: (kernel) declaration type mismatch"]
+
+
+def test_failed_kernel_with_no_output_says_it_may_have_been_killed() -> None:
+    # Comparator's JSON report keeps the kernel's output, not its exit code,
+    # so a kernel killed for memory looks like a silent rejection.
+    data = json.loads(report("rejected", check_axioms=("success", "")))
+    data["report"]["kernel_reports"]["Lean default"]["judgement"] = "failure"
+    result = read_report(1, json.dumps(data), seconds=1.0)
+    assert not result.accepted
+    assert len(result.reasons) == 1
+    assert result.reasons[0].startswith("kernel Lean default: failed with no output")
+    assert "killed" in result.reasons[0]
 
 
 def test_report_that_was_not_sandboxed_is_not_accepted() -> None:

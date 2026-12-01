@@ -4,7 +4,7 @@ title: 'Comparator gate: judge accepted proofs with lake comparator'
 type: decision
 scope: internal
 created_at: '2026-12-01T02:59:25.566204Z'
-updated_at: '2026-12-01T11:39:19.029771Z'
+updated_at: '2026-12-01T11:53:46.467670Z'
 ---
 
 Bead: minilab-109eb6. Extends the prover stage (design doc-gmj, stage 7; prover decisions doc-2uq). Code: `src/minilab/lean/comparator.py` (`judge`) and `run_prover_stage` in `src/minilab/prove/loop.py`.
@@ -65,7 +65,8 @@ Comparator compares constants that are named in both exports. Each export must t
 
 With exports, Comparator does not sandbox the build. minilab's own runner therefore does the compile and the export, under the Lean runner's bwrap sandbox, with `Minilab.Guard` imported. `leanexport` loads the solution's `.olean`, which is untrusted input, so it runs in the sandbox too.
 
-- Each compile and export step can write only its own side's directory (`challenge/` or `solution/`). The sandbox's `/tmp` is private, so a step cannot see the other side or the top of the work directory.
+- Each compile and export step can write only its own side's directory (`challenge/` or `solution/`), and a private `/tmp` that is thrown away. It cannot write the other side's directory or the top of the work directory.
+- The export step puts its own side's olean directory first on `LEAN_PATH`. `lake env` puts its own paths first, so without this a stray `Conjecture.olean` on the project's path would be exported for both sides.
 - The exports, `comparator.json`, `lean-toolchain`, and `report.json` sit at the top of the work directory. The gate creates each one new, and never follows a symlink (`O_CREAT | O_EXCL | O_NOFOLLOW`). A review showed why: when steps could write the whole work directory, a symlink from the challenge export to the solution export made Comparator accept a wrong proof. Today the Guard stops the code that could plant it; this layout stops it even if code ran.
 - `lake comparator` runs outside minilab's sandbox, because bwrap cannot start inside bwrap on this machine. Comparator runs its own bwrap sandbox for the kernel replay. A report that does not say `sandboxed: true` is never an acceptance.
 
@@ -108,6 +109,8 @@ The user decided these on 1 December 2026:
 - A Comparator time-out or `JudgeFailed` leaves the stage unwritten, so the next run repeats the whole prover loop and spends its budget again.
 - A weakened proof's challenge comes from the model's own restated statement. There Comparator checks only that the kernel accepts the proof and that it uses no other axioms. The hypothesis audit, not Comparator, checks the statement. The record is held for review in any case.
 - The pipeline does not pass a judge time-out, so the gate always uses 900 s.
+- Comparator's JSON report keeps a kernel's output but not its exit code. A kernel killed for memory therefore looks like a rejection with no output. The gate holds the record, and the reason says the kernel failed with no output and may have been killed.
+- A step that fails for a reason outside the proof but exits 1, such as bwrap failing to set up or the disk filling with a 27 to 47 MB export, reads as "did not compile" or "did not export". The gate holds the record with that reason. The same failure would also stop the prover's own Lean checks, so it is unlikely to reach the gate alone.
 - `statement_end`, which finds the `:=` that ends the restated statement, skips strings, `let`, `have`, `letI`, and `haveI`. A statement in equation-compiler form (`| x => ...`, with no `:=`) can still be cut in the wrong place. The gate then judges the proof against the wrong challenge, or cannot build one. This fails safe: a weakened proof's record is held for review whatever the gate finds.
 
 ## Options not chosen
