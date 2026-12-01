@@ -393,6 +393,12 @@ def _statement_span(code: str, header_pattern: re.Pattern[str] = _HEADER) -> tup
     return None
 
 
+def statement_end(code: str) -> int | None:
+    """Where `conjecture`'s `:=` is in `code`, which has no comments; or None."""
+    span = _statement_span(code)
+    return None if span is None else span[1]
+
+
 def sorry_proof_span(source: str) -> tuple[int, int] | None:
     """Where `conjecture`'s `:=` starts and its one `sorry` ends, in `strip_comments(source)`.
 

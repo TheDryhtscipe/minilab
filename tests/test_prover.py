@@ -10,7 +10,7 @@ the prover is Claude, else Gemini, else Codex.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -26,6 +26,8 @@ from minilab.formalise.formaliser import (
     formal_from_source,
 )
 from minilab.formalise.vacuity import VacuityResult, WitnessCheck
+from minilab.lean import comparator
+from minilab.lean.comparator import Judgement
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget
 from minilab.models.backends import ModelReply, ModelUnavailable
@@ -150,6 +152,52 @@ def audit_reply(**kinds: str) -> str:
             "hidden": [],
         }
     )
+
+
+# --- the Comparator gate ---
+
+
+def judged(accepted: bool = True, reasons: list[str] | None = None) -> Judgement:
+    return Judgement(
+        accepted=accepted,
+        timed_out=False,
+        reasons=[] if reasons is None else reasons,
+        report={"judgement": "accepted" if accepted else "rejected"},
+        seconds=1.0,
+    )
+
+
+class FakeJudge:
+    """Stands in for `lake comparator`, which takes about 40 seconds a proof."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, frozenset[str]]] = []
+        self.result = judged()
+        self.timeout: LeanTimeout | None = None
+
+    def __call__(
+        self,
+        challenge: str,
+        solution: str,
+        *,
+        permitted_axioms: Iterable[str],
+        timeout_s: float = comparator.DEFAULT_JUDGE_TIMEOUT_S,
+        project: Path | None = None,
+    ) -> Judgement:
+        self.calls.append((challenge, solution, frozenset(permitted_axioms)))
+        if self.timeout is not None:
+            return Judgement(
+                accepted=False, timed_out=True, reasons=[], report=None, seconds=timeout_s
+            )
+        return self.result
+
+
+@pytest.fixture(autouse=True)
+def fake_judge(monkeypatch: pytest.MonkeyPatch) -> FakeJudge:
+    """Every test here judges with the fake, unless it puts the real one back."""
+    fake = FakeJudge()
+    monkeypatch.setattr(loop, "judge", fake)
+    return fake
 
 
 # --- records ---
@@ -724,3 +772,134 @@ def test_added_hypothesis_with_changed_conclusion_is_refused(store: RecordStore)
     assert calls(backends, "audit") == []
 
 
+
+
+# --- the Comparator gate in the stage ---
+
+
+def test_accepted_proof_is_judged_once_against_the_formaliser_file(
+    store: RecordStore, fake_judge: FakeJudge
+) -> None:
+    record = screened_record(store, NEEDS_INDUCTION)
+    backends = fakes({Family.claude: {"prove": [lean_block("simp"), lean_block(INDUCTION_PROOF)]}})
+    result = run_stage(store, record, backends)
+    assert result is not None and result.proved
+    proved_file = store.root / "runs" / RUN / "prover" / f"{record.id}.lean"
+    assert fake_judge.calls == [
+        (NEEDS_INDUCTION, proved_file.read_text(encoding="utf-8"), STANDARD_AXIOMS)
+    ]
+    saved = store.load(record.id)
+    assert saved.status is Status.proved
+    verdict = saved.stages[Stage.prover].data["comparator"]
+    assert isinstance(verdict, dict) and verdict["accepted"] is True
+
+
+def test_comparator_rejection_holds_the_record_with_its_report(
+    store: RecordStore, fake_judge: FakeJudge
+) -> None:
+    fake_judge.result = judged(False, ["compare_statements: Const does not match 'g'"])
+    record = screened_record(store, NEEDS_INDUCTION)
+    backends = fakes({Family.claude: {"prove": [lean_block(INDUCTION_PROOF)]}})
+    result = run_stage(store, record, backends)
+    assert result is not None and not result.proved and result.held
+    saved = store.load(record.id)
+    assert saved.status is Status.survived
+    data = saved.stages[Stage.prover].data
+    assert data["proved"] is False and data["held"] is True
+    reasons = cast(list[JsonValue], data["hold_reasons"])
+    assert any("Comparator rejected" in str(r) and "'g'" in str(r) for r in reasons)
+    verdict = data["comparator"]
+    assert isinstance(verdict, dict) and verdict["accepted"] is False
+    assert verdict["report"] == {"judgement": "rejected"}
+    assert verdict["reasons"] == ["compare_statements: Const does not match 'g'"]
+
+
+def test_comparator_time_out_writes_nothing(store: RecordStore, fake_judge: FakeJudge) -> None:
+    fake_judge.timeout = LeanTimeout("slow")
+    record = screened_record(store, NEEDS_INDUCTION)
+    path = store.root / "runs" / RUN / "records" / f"{record.id}.json"
+    before = path.read_bytes()
+    backends = fakes({Family.claude: {"prove": [lean_block(INDUCTION_PROOF)]}})
+    with pytest.raises(LeanTimeout, match="Comparator"):
+        run_stage(store, record, backends)
+    assert path.read_bytes() == before
+    assert Stage.prover not in store.load(record.id).stages
+
+
+def test_weakened_proof_is_judged_against_its_restated_challenge(
+    store: RecordStore, fake_judge: FakeJudge
+) -> None:
+    record = screened_record(store, FALSE)
+    backends = fakes(
+        {
+            Family.claude: {"prove": [lean_block(WEAKENED)]},
+            Family.codex: {"audit": [audit_reply(hx="matches", h1="weakening")]},
+        }
+    )
+    result = run_stage(store, record, backends)
+    assert result is not None and result.weakened and result.held
+    assert len(fake_judge.calls) == 1
+    challenge, solution, _ = fake_judge.calls[0]
+    assert solution == result.source
+    assert "(h1 : x < 1)" in challenge and "nlinarith" not in challenge
+    assert challenge.count("sorry") == 1 and "import Mathlib" in challenge
+    saved = store.load(record.id)
+    assert saved.status is Status.survived
+    verdict = saved.stages[Stage.prover].data["comparator"]
+    assert isinstance(verdict, dict) and verdict["accepted"] is True
+
+
+def test_rejected_weakened_proof_says_so(store: RecordStore, fake_judge: FakeJudge) -> None:
+    fake_judge.result = judged(False, ["check_axioms: Illegal axiom detected: 'cheat'"])
+    record = screened_record(store, FALSE)
+    backends = fakes(
+        {
+            Family.claude: {"prove": [lean_block(WEAKENED)]},
+            Family.codex: {"audit": [audit_reply(hx="matches", h1="weakening")]},
+        }
+    )
+    result = run_stage(store, record, backends)
+    assert result is not None and result.held and not result.proved
+    assert any("Comparator rejected" in r for r in result.hold_reasons)
+
+
+def test_no_proof_is_not_judged(store: RecordStore, fake_judge: FakeJudge) -> None:
+    record = screened_record(store, FALSE)
+    backends = fakes({Family.claude: {"prove": ["no"]}})
+    result = run_stage(store, record, backends, ProverBudget(max_attempts=1))
+    assert result is not None and not result.proved
+    assert fake_judge.calls == []
+    assert store.load(record.id).stages[Stage.prover].data["comparator"] is None
+
+
+def test_real_comparator_accepts_a_real_proof(
+    store: RecordStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(loop, "judge", comparator.judge)
+    record = screened_record(store, EASY)
+    backends = fakes({Family.claude: {"prove": [lean_block("positivity")]}})
+    result = run_stage(store, record, backends)
+    assert result is not None and result.proved
+    saved = store.load(record.id)
+    assert saved.status is Status.proved
+    verdict = saved.stages[Stage.prover].data["comparator"]
+    assert isinstance(verdict, dict) and verdict["accepted"] is True
+    assert isinstance(verdict["report"], dict) and verdict["report"]["judgement"] == "accepted"
+
+
+def test_real_comparator_accepts_a_weakened_proof_against_its_challenge(
+    store: RecordStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(loop, "judge", comparator.judge)
+    record = screened_record(store, FALSE)
+    backends = fakes(
+        {
+            Family.claude: {"prove": [lean_block(WEAKENED)]},
+            Family.codex: {"audit": [audit_reply(hx="matches", h1="weakening")]},
+        }
+    )
+    result = run_stage(store, record, backends)
+    assert result is not None and result.weakened and result.held
+    assert not any("Comparator" in r for r in result.hold_reasons), result.hold_reasons
+    verdict = store.load(record.id).stages[Stage.prover].data["comparator"]
+    assert isinstance(verdict, dict) and verdict["accepted"] is True, verdict

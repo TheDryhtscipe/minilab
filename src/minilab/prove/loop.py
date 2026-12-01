@@ -49,15 +49,25 @@ and writes nothing, so the prover can run again. A model failure
 (`ModelUnavailable`) or a spent pair budget (`BudgetExceeded`) raises.
 
 `run_prover_stage` runs the loop on a screened survivor and writes the
-record's prover stage. The status it sets (user decisions on bead
+record's prover stage. Before it writes, it has Lean's `lake comparator`
+judge the accepted proof, once (`minilab.lean.comparator.judge`; bead
+minilab-109eb6, DOCA doc-6en). The checks above compare the text Lean
+prints; Comparator compares `conjecture` and every constant its statement
+uses as kernel terms, checks the axioms, and replays the proof in the
+kernel. A proof as stated is judged against the formaliser's file; a
+weakened proof against the same file with the restated statement and
+`sorry` as its proof. The status it sets (user decisions on bead
 minilab-880beb, 2026-11-26):
 
-- a proof as stated, of a formalisation the formaliser stage did not flag
-  (`hold_reasons`): `proved`;
-- a proof that needed added hypotheses, or a proof of a flagged
-  formalisation: the record stays `survived`, held for the user's review
-  with the proof and the reasons;
+- a proof as stated, that Comparator accepts, of a formalisation the
+  formaliser stage did not flag (`hold_reasons`): `proved`;
+- a proof that needed added hypotheses, a proof Comparator rejected, or a
+  proof of a flagged formalisation: the record stays `survived`, held for
+  the user's review with the proof and the reasons;
 - no proof: the status does not change.
+
+A Comparator time-out is not a verdict: the stage raises `LeanTimeout` and
+writes nothing, so the prover can run again.
 
 A record the triviality screen held (it found a proof, but the formalisation
 was flagged) or did not screen is skipped: the stage says why, and no model
@@ -85,8 +95,10 @@ from minilab.formalise.formaliser import (
     lean_view,
     restated_proof,
     sorry_proof_span,
+    statement_end,
     strip_comments,
 )
+from minilab.lean.comparator import DEFAULT_JUDGE_TIMEOUT_S, Judgement, judge
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, NoChecker, Role, call
 from minilab.models.backends import Backend
@@ -156,7 +168,10 @@ class ProofResult(BaseModel):
     proof needed `added_hypotheses` (each `label : type`), and
     `weakened_statement` is the statement Lean proved; `audit` is the audit
     of it. `source` is the whole proved file and `axioms` the axioms
-    `conjecture` uses. `tokens` counts the prover's own calls.
+    `conjecture` uses. `challenge` is the file `source` is judged against
+    (`judge`): the formaliser's file, or for a weakened proof the same file
+    with the restated statement and `sorry` as its proof. `tokens` counts
+    the prover's own calls.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -169,6 +184,7 @@ class ProofResult(BaseModel):
     model: str | None = None
     proof: str | None = None
     source: str | None = None
+    challenge: str | None = None
     axioms: list[str] = []
     added_hypotheses: list[str] = []
     weakened_statement: str | None = None
@@ -220,10 +236,12 @@ def added_binders(original: FormalOutput, proved: FormalOutput) -> list[Binder] 
     return added if matched == len(wanted) else None
 
 
-def _restated(formal: FormalOutput, block: str) -> str | None:
+def _restated(formal: FormalOutput, block: str, *, sorry: bool = False) -> str | None:
     """`formal`'s file with its `conjecture` replaced by the one in `block`, or None.
 
     None if `block` does not restate `conjecture`. Comments are removed from both.
+    With `sorry`, the restated `conjecture`'s proof is `sorry`: the challenge
+    a weakened proof is judged against.
     """
     if restated_proof(block) is None:
         return None
@@ -236,7 +254,13 @@ def _restated(formal: FormalOutput, block: str) -> str | None:
     span = sorry_proof_span(formal.source)
     if header is None or span is None:
         return None
-    return text[: header.start()] + code[found.start() :].strip() + "\n" + text[span[1] :]
+    declaration = code[found.start() :].strip()
+    if sorry:
+        end = statement_end(declaration)
+        if end is None:
+            return None
+        declaration = declaration[:end] + ":= by\n  sorry"
+    return text[: header.start()] + declaration + "\n" + text[span[1] :]
 
 
 class _Checked(BaseModel):
@@ -437,6 +461,7 @@ def prove(
                     model=reply.model,
                     proof=proof,
                     source=candidate,
+                    challenge=_restated(formal, block, sorry=True),
                     axioms=weakened.axioms,
                     added_hypotheses=added,
                     weakened_statement=weakened.lean_statement,
@@ -456,6 +481,7 @@ def prove(
                 model=reply.model,
                 proof=proof,
                 source=candidate,
+                challenge=formal.source,
                 axioms=checked.formal.axioms,
                 attempts=attempts,
                 tokens=tokens,
@@ -488,6 +514,7 @@ def _skipped(reason: str) -> dict[str, JsonValue]:
         "attempts": [],
         "tokens": 0,
         "stopped": None,
+        "comparator": None,
     }
 
 
@@ -512,6 +539,7 @@ def run_prover_stage(
     prover_budget: ProverBudget | None = None,
     backends: Mapping[Family, Backend] | None = None,
     lean_timeout_s: float = DEFAULT_LEAN_TIMEOUT_S,
+    judge_timeout_s: float = DEFAULT_JUDGE_TIMEOUT_S,
 ) -> ProofResult | None:
     """Run the prover on a screened survivor and write its prover stage.
 
@@ -525,8 +553,10 @@ def run_prover_stage(
     The stage's data: `attempted`, `proved`, `held`, `hold_reasons`,
     `weakened`, `added_hypotheses`, `weakened_statement`, `audit`,
     `reasons`, `prover`, `model`, `proof`, `axioms`, `attempts`, `tokens`,
-    and `stopped`. A model failure, a spent pair budget, a Lean time-out
-    on the re-check, or Lean timing out on every proof attempt raises,
+    `stopped`, and `comparator` (the `Judgement`, with Comparator's report,
+    or None if no proof was judged). A model failure, a spent pair budget, a
+    Lean time-out on the re-check, Lean timing out on every proof attempt,
+    or Comparator timing out raises,
     leaving the record unchanged (the ledger still holds each finished
     call's charge). Return the result, or None if the
     record was skipped.
@@ -573,6 +603,39 @@ def run_prover_stage(
             f"Lean timed out on all {len(result.attempts)} of the prover's proofs for "
             f"{record_id}; the record is unchanged, so the prover can run again"
         )
+    verdict: Judgement | None = None
+    if result.source is not None:
+        if result.challenge is None:
+            verdict = Judgement(
+                accepted=False,
+                timed_out=False,
+                reasons=["the challenge to judge the proof against could not be built"],
+                report=None,
+                seconds=0.0,
+            )
+        else:
+            verdict = judge(
+                result.challenge,
+                result.source,
+                permitted_axioms=STANDARD_AXIOMS,
+                timeout_s=judge_timeout_s,
+            )
+        if verdict.timed_out:
+            raise LeanTimeout(
+                f"Comparator hit its time limit judging the proof for {record_id}; "
+                "the record is unchanged, so the prover can run again"
+            )
+        if not verdict.accepted:
+            result = result.model_copy(
+                update={
+                    "proved": False,
+                    "held": True,
+                    "hold_reasons": [
+                        *result.hold_reasons,
+                        "Comparator rejected the proof: " + "; ".join(verdict.reasons),
+                    ],
+                }
+            )
     if result.proved or result.held:
         flags = hold_reasons(formaliser.data)
         if flags:
@@ -609,6 +672,9 @@ def run_prover_stage(
         "attempts": cast(list[JsonValue], [a.model_dump(mode="json") for a in result.attempts]),
         "tokens": result.tokens,
         "stopped": result.stopped,
+        "comparator": None
+        if verdict is None
+        else cast(dict[str, JsonValue], verdict.model_dump(mode="json")),
     }
     store.write_stage(
         record.id,
