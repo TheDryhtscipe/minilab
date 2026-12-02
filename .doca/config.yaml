@@ -15,3 +15,6 @@ verbose: false
 surreal-url: surrealkv:///home/thedryhtscipe/dev/sci/minilab/.doca/surreal.db
 surreal-ns: doca
 surreal-db: docs
+
+# SQLite since 2026-12-01 (doca-e74d3e)
+store-backend: sqlite
