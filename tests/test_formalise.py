@@ -32,7 +32,9 @@ from minilab.formalise.formaliser import (
     formaliser_family,
     lean_statement,
     lean_view,
+    sorry_proof_span,
     source_problems,
+    statement_end,
     strip_comments,
 )
 from minilab.formalise.roundtrip import roundtrip
@@ -1674,3 +1676,21 @@ def test_a_binder_predicate_shows_its_variables_type() -> None:
     assert formal.ok, formal.problems
     h2 = next(b for b in formal.binders if b.name == "h2")
     assert "ℕ" in h2.type, h2.type
+
+
+# --- where the statement ends (bead minilab-109eb6) ---
+
+
+def test_statement_end_skips_a_bracket_inside_a_string() -> None:
+    code = 'theorem conjecture (s : String) (h : s = "(") : s.length = 1 := by\n  sorry\n'
+    end = statement_end(code)
+    assert end is not None and code[end:].startswith(":= by"), end
+
+
+def test_statement_end_skips_the_definition_in_a_leti() -> None:
+    for word in ("letI", "haveI"):
+        code = f"theorem conjecture : {word} x : Nat := 2; x = 2 := by\n  sorry\n"
+        end = statement_end(code)
+        assert end is not None and code[end:].startswith(":= by"), (word, end)
+        span = sorry_proof_span(code)
+        assert span is not None and code[span[0] :].startswith(":= by"), (word, span)

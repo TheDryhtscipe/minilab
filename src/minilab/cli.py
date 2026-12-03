@@ -113,7 +113,8 @@ def format_item(position: int, item: QueueItem) -> str:
         lines.append(
             _section(
                 "Held: the prover proved it, but the proof is not of the statement as "
-                "formalised, or the formalisation was flagged",
+                "formalised, the Comparator gate did not accept it, or the formalisation "
+                "was flagged",
                 (f"statement proved:\n{weakened}\n" if isinstance(weakened, str) else "")
                 + f"proof:\n{proof if isinstance(proof, str) else _json(proof)}\n"
                 "flags:\n" + "\n".join(f"- {r}" for r in listed),

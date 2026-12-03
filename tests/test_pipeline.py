@@ -794,6 +794,7 @@ def test_runner_that_writes_nothing_is_a_bug(tmp_path: Path) -> None:
         pytest.param("CertificationFailed", id="certification"),
         pytest.param("CertificateUnavailable", id="certificate"),
         pytest.param("LeanTimeout", id="lean-timeout"),
+        pytest.param("JudgeFailed", id="judge-failed"),
         pytest.param("NoChecker", id="no-checker"),
         pytest.param("NoFormaliser", id="no-formaliser"),
     ],

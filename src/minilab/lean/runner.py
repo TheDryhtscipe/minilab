@@ -178,7 +178,14 @@ def _read_only_paths(project: Path, lake: Path) -> list[Path]:
     return kept
 
 
-def _command(project: Path, lake: Path, source_file: Path, options: Mapping[str, str]) -> list[str]:
+def sandbox(project: Path, lake: Path, writable: Path | None = None) -> list[str]:
+    """The bwrap command line, up to and including `--`, that Lean runs under.
+
+    No network, a read-only view of the system, of the Lean toolchain, and of
+    the `lean/` project, and a private /tmp. `writable`, if given, is the one
+    directory the command may write. The command runs in `project`. Raise
+    LeanUnavailable if bwrap is not installed.
+    """
     if shutil.which("bwrap") is None:
         raise LeanUnavailable("bwrap is not installed; Lean is never run without it")
     args = [
@@ -202,7 +209,13 @@ def _command(project: Path, lake: Path, source_file: Path, options: Mapping[str,
     args += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
     for path in _read_only_paths(project, lake):
         args += ["--ro-bind", str(path), str(path)]
-    args += ["--remount-ro", "/", "--chdir", str(project), "--"]
+    if writable is not None:
+        args += ["--bind", str(writable), str(writable)]
+    return args + ["--remount-ro", "/", "--chdir", str(project), "--"]
+
+
+def _command(project: Path, lake: Path, source_file: Path, options: Mapping[str, str]) -> list[str]:
+    args = sandbox(project, lake)
     args += [str(lake), "env", "lean", "--json"]
     for name, value in options.items():
         args += ["-D", f"{name}={value}"]
@@ -347,6 +360,30 @@ def _build_guard(project: Path, lake: Path) -> None:
     _guard_built.add(project)
 
 
+def prepare(project: Path) -> Path:
+    """Check that `project` can run Lean, build the guard, and give the `lake` to run.
+
+    Raise LeanUnavailable if it cannot.
+    """
+    if not (project / "lakefile.toml").exists():
+        raise LeanUnavailable(f"no Lean project at {project}")
+    if not (project / ".lake").exists():
+        raise LeanUnavailable(f"{project / '.lake'} is missing; run `lake exe cache get`")
+    lake = _lake()
+    _build_guard(project, lake)
+    return lake
+
+
+def lean_env(lake: Path) -> dict[str, str]:
+    """The whole environment Lean runs with: nothing else from ours is passed on."""
+    return _env(lake)
+
+
+def elan_home() -> Path:
+    """Where elan keeps its toolchains."""
+    return _elan_home()
+
+
 def check_lean(
     source: str,
     timeout_s: float = DEFAULT_TIMEOUT_S,
@@ -367,12 +404,7 @@ def check_lean(
         if not _OPTION.fullmatch(name) or not _OPTION.fullmatch(value):
             raise ValueError(f"not a Lean option setting: {name}={value}")
     project = lean_project() if project is None else project
-    if not (project / "lakefile.toml").exists():
-        raise LeanUnavailable(f"no Lean project at {project}")
-    if not (project / ".lake").exists():
-        raise LeanUnavailable(f"{project / '.lake'} is missing; run `lake exe cache get`")
-    lake = _lake()
-    _build_guard(project, lake)
+    lake = prepare(project)
 
     body = source if source.endswith("\n") else source + "\n"
     source_lines = body.count("\n")
