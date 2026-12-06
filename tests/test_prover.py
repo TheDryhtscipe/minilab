@@ -427,10 +427,96 @@ def test_compiler_feedback_reaches_the_next_attempt(store: RecordStore) -> None:
     assert [a.outcome for a in result.attempts] == ["failed", "proved"]
 
 
+DECLINE = (
+    "I can't give you a correct proof here, so this reply has no code block. "
+    "The theorem needs a Tweedie identity that Mathlib does not have."
+)
+
+
+def no_lean(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every file the prover sends to Lean, and check none."""
+    sent: list[str] = []
+
+    def refuse(source: str, *args: object, **kwargs: object) -> FormalOutput:
+        sent.append(source)
+        raise AssertionError("a declined reply reached Lean")
+
+    monkeypatch.setattr(loop, "formal_from_source", refuse)
+    return sent
+
+
+def test_reply_without_lean_block_ends_the_loop(
+    store: RecordStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Smoke run smoke-itopt-5: Claude declined 7 times and each reply went to Lean.
+    record = screened_record(store, FALSE)
+    sent = no_lean(monkeypatch)
+    backends = fakes({Family.claude: {"prove": [DECLINE]}})
+    result = run_stage(store, record, backends)
+    assert result is not None and not result.proved and not result.held
+    assert len(calls(backends, "prove")) == 1
+    assert sent == []
+    assert result.stopped == "declined"
+    assert [a.outcome for a in result.attempts] == ["declined"]
+    assert "Tweedie" in result.attempts[0].detail
+    assert result.attempts[0].proof == ""
+    saved = store.load(record.id)
+    assert saved.status is Status.survived
+    assert saved.stages[Stage.prover].data["stopped"] == "declined"
+
+
+def test_decline_after_a_failed_attempt_stops(store: RecordStore) -> None:
+    record = screened_record(store, NEEDS_INDUCTION)
+    backends = fakes(
+        {Family.claude: {"prove": [lean_block("simp"), DECLINE, lean_block(INDUCTION_PROOF)]}}
+    )
+    result = run_stage(store, record, backends)
+    assert result is not None and not result.proved
+    assert len(calls(backends, "prove")) == 2
+    assert [a.outcome for a in result.attempts] == ["failed", "declined"]
+    assert result.stopped == "declined"
+
+
+def test_prompt_says_how_to_decline(store: RecordStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    record = screened_record(store, FALSE)
+    no_lean(monkeypatch)
+    backends = fakes({Family.claude: {"prove": [DECLINE]}})
+    run_stage(store, record, backends)
+    prompt = calls(backends, "prove")[0][1]
+    assert "without a code block" in prompt and "not be asked again" in prompt
+
+
+def test_unclosed_block_is_a_decline(store: RecordStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    record = screened_record(store, FALSE)
+    sent = no_lean(monkeypatch)
+    backends = fakes({Family.claude: {"prove": ["```lean\nnlinarith [sq_nonneg x]\n"]}})
+    result = run_stage(store, record, backends)
+    assert result is not None and result.stopped == "declined" and sent == []
+
+
+def test_model_is_named_when_nothing_is_proved(
+    store: RecordStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = screened_record(store, FALSE)
+    no_lean(monkeypatch)
+    backends = fakes({Family.claude: {"prove": [DECLINE]}})
+    result = run_stage(store, record, backends)
+    assert result is not None and result.model == "fake-1"
+    assert store.load(record.id).stages[Stage.prover].data["model"] == "fake-1"
+
+
+def test_model_is_named_when_the_cap_stops_the_loop(store: RecordStore) -> None:
+    record = screened_record(store, FALSE)
+    backends = fakes({Family.claude: {"prove": [lean_block("simp")]}})
+    result = run_stage(store, record, backends, ProverBudget(max_attempts=2, max_tokens=10**9))
+    assert result is not None and result.stopped == "attempts"
+    assert result.model == "fake-1"
+
+
 def test_budget_cap_stops_loop(store: RecordStore) -> None:
     # No reply holds a proof, so only the cap can stop the loop.
     record = screened_record(store, FALSE)
-    backends = fakes({Family.claude: {"prove": ["I cannot prove this."]}})
+    backends = fakes({Family.claude: {"prove": [lean_block("simp")]}})
     result = run_stage(store, record, backends)
     assert result is not None and not result.proved
     assert len(calls(backends, "prove")) == DEFAULT_MAX_ATTEMPTS
@@ -443,7 +529,7 @@ def test_budget_cap_stops_loop(store: RecordStore) -> None:
 def test_token_cap_stops_loop(store: RecordStore) -> None:
     # Each call spends 60,000 tokens: after 4 calls (240,000) the cap of 200,000 is spent.
     record = screened_record(store, FALSE)
-    backends = fakes({Family.claude: {"prove": ["I cannot prove this."]}}, tokens=30_000)
+    backends = fakes({Family.claude: {"prove": [lean_block("simp")]}}, tokens=30_000)
     result = run_stage(store, record, backends)
     assert result is not None and not result.proved
     assert len(calls(backends, "prove")) == 4
@@ -453,7 +539,7 @@ def test_token_cap_stops_loop(store: RecordStore) -> None:
 
 def test_smaller_budget_is_obeyed(store: RecordStore) -> None:
     record = screened_record(store, FALSE)
-    backends = fakes({Family.claude: {"prove": ["no"]}})
+    backends = fakes({Family.claude: {"prove": [lean_block("simp")]}})
     result = run_stage(store, record, backends, ProverBudget(max_attempts=2, max_tokens=10**9))
     assert result is not None and len(calls(backends, "prove")) == 2
 
