@@ -8,7 +8,9 @@ Codex (`prover_family`, the triviality screen's order). Each
 retry is shown its last reply and why it was not accepted: Lean's errors, the
 reason the file was refused, or the audit's reasons.
 
-The loop stops at the first accepted proof, or when its budget
+The loop stops at the first accepted proof, at the first reply with no
+closed ```lean block (the model declined: `declined`; nothing is sent to
+Lean, and the reply is kept in the attempt's detail), or when its budget
 (`ProverBudget`) is spent: `max_attempts` model calls (default 8) or
 `max_tokens` tokens (default 200,000), counting the input and output of the
 prover's own calls. The token cap is checked before each call, so the last
@@ -90,9 +92,9 @@ from minilab.formalise.formaliser import (
     Binder,
     FormalOutput,
     LeanTimeout,
-    extract_lean,
     fenced,
     formal_from_source,
+    lean_block,
     lean_view,
     restated_proof,
     sorry_proof_span,
@@ -133,9 +135,19 @@ DEFAULT_MAX_TOKENS = 200_000
 """Tokens, input and output, of the prover's calls per conjecture."""
 
 Outcome = Literal[
-    "proved", "weakened", "failed", "timed_out", "refused", "no_proof", "audit_rejected"
+    "proved",
+    "weakened",
+    "failed",
+    "timed_out",
+    "refused",
+    "no_proof",
+    "audit_rejected",
+    "declined",
 ]
-Stopped = Literal["proved", "weakened", "attempts", "tokens", "no_prover"]
+Stopped = Literal["proved", "weakened", "attempts", "tokens", "no_prover", "declined"]
+
+_DECLINE_SHOWN = 2000
+"""Characters of a declining reply kept in its attempt's detail."""
 
 _DECLARATION = re.compile(r"(?<![\w.'!?])(?:theorem|lemma)\s+conjecture(?![\w'!?.])")
 
@@ -319,7 +331,10 @@ declaration, with every binder and the conclusion exactly as above and in the
 same order, only hypotheses added, and its proof after `:= by`. Write no
 other declaration. A proof with added hypotheses is audited and held for
 review; it is not a proof of the theorem as stated, so prove the theorem as
-stated if you can."""
+stated if you can.
+
+If you cannot prove it either way, reply without a code block and say why.
+You will not be asked again."""
     if last is not None:
         shown, why = last
         prompt += f"""
@@ -406,6 +421,7 @@ def prove(
     checked_files: dict[str, _Checked] = {}
     audits: dict[str, AuditResult] = {}
     stopped: Stopped = "attempts"
+    model: str | None = None
     for _ in range(budget.max_attempts):
         if tokens >= budget.max_tokens:
             stopped = "tokens"
@@ -422,7 +438,21 @@ def prove(
         )
         spent = reply.tokens_in + reply.tokens_out
         tokens += spent
-        block = extract_lean(reply.text)
+        model = reply.model
+        found_block = lean_block(reply.text)
+        if found_block is None:
+            # No Lean block: the model declined. Nothing goes to Lean, and it
+            # is not asked again (bead minilab-4214af).
+            attempts.append(
+                ProofAttempt(
+                    outcome="declined",
+                    detail=reply.text.strip()[:_DECLINE_SHOWN],
+                    tokens=spent,
+                )
+            )
+            stopped = "declined"
+            break
+        block = found_block
         proof = proof_from_reply(reply.text)
         candidate, checked = _candidate(formal, block, proof)
         if candidate is not None:
@@ -490,7 +520,13 @@ def prove(
             )
         last = (block if _restated(formal, block) is not None else proof, _why(checked))
     return ProofResult(
-        proved=False, held=False, prover=family, attempts=attempts, tokens=tokens, stopped=stopped
+        proved=False,
+        held=False,
+        prover=family,
+        model=model,
+        attempts=attempts,
+        tokens=tokens,
+        stopped=stopped,
     )
 
 
