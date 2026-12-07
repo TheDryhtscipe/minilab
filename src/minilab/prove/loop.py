@@ -54,8 +54,17 @@ statement with the original (`statement_mismatch`):
 
 A Lean time-out on a candidate is that attempt's outcome (`timed_out`), never
 a verdict. If every attempt timed out, `run_prover_stage` raises `LeanTimeout`
-and writes nothing, so the prover can run again. A model failure
-(`ModelUnavailable`) or a spent pair budget (`BudgetExceeded`) raises.
+and writes nothing, so the prover can run again.
+
+Each of the prover's own calls has `PROVER_TIMEOUT_S` (45 minutes) to
+answer, longer than the default for other roles, because long thinking is
+what the prover is for. A prover call that runs out of time (`ModelTimedOut`)
+ends the loop: the attempt is `model_timed_out`, the loop stops with
+`model_timed_out`, and the stage is written like any other without a proof,
+so the run goes on to the next record (bead minilab-7b6e63). The ledger
+keeps the call's reservation as its charge. Any other model failure
+(`ModelUnavailable`) or a spent pair budget (`BudgetExceeded`) raises. The
+hypothesis audit's calls keep the default time limit.
 
 `run_prover_stage` runs the loop on a screened survivor and writes the
 record's prover stage. Before it writes, it has Lean's `lake comparator`
@@ -111,7 +120,7 @@ from minilab.formalise.formaliser import (
 from minilab.lean.comparator import DEFAULT_JUDGE_TIMEOUT_S, Judgement, judge
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, NoChecker, Role, call
-from minilab.models.backends import Backend
+from minilab.models.backends import Backend, ModelTimedOut
 from minilab.records import Family, Record, Stage, StageOutput, Status
 from minilab.screen.triviality import (
     frontier_prover,
@@ -126,6 +135,7 @@ __all__ = [
     "DECLINE_SHOWN",
     "DEFAULT_MAX_ATTEMPTS",
     "DEFAULT_MAX_TOKENS",
+    "PROVER_TIMEOUT_S",
     "ProofAttempt",
     "ProofResult",
     "ProverBudget",
@@ -142,17 +152,23 @@ DEFAULT_MAX_ATTEMPTS = 8
 DEFAULT_MAX_TOKENS = 200_000
 """Tokens, input and output, of the prover's calls per conjecture."""
 
+PROVER_TIMEOUT_S = 2700.0
+"""The wall on each of the prover's own model calls, in seconds (bead minilab-7b6e63)."""
+
 Outcome = Literal[
     "proved",
     "weakened",
     "failed",
     "timed_out",
+    "model_timed_out",
     "refused",
     "no_proof",
     "audit_rejected",
     "declined",
 ]
-Stopped = Literal["proved", "weakened", "attempts", "tokens", "no_prover", "declined"]
+Stopped = Literal[
+    "proved", "weakened", "attempts", "tokens", "no_prover", "declined", "model_timed_out"
+]
 
 DECLINE_SHOWN = 8000
 """Characters of a declining reply kept in its attempt's detail."""
@@ -196,7 +212,8 @@ class ProofResult(BaseModel):
     with the restated statement and `sorry` as its proof. `tokens` counts
     the prover's own calls. `model` is the model id of the last reply (None
     if no call was made). `stopped` says why the loop ended: `proved`,
-    `weakened`, `declined`, `attempts`, `tokens`, or `no_prover`.
+    `weakened`, `declined`, `attempts`, `tokens`, `model_timed_out`, or
+    `no_prover`.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -405,13 +422,16 @@ def prove(
     pair_budget: Budget,
     backends: Mapping[Family, Backend] | None = None,
     lean_timeout_s: float = DEFAULT_LEAN_TIMEOUT_S,
+    model_timeout_s: float = PROVER_TIMEOUT_S,
 ) -> ProofResult:
     """Try to prove `formal` within `budget`, as the module describes.
 
     `formal` must be an `ok` formalisation. Every model call is charged to
     the record's pair under `pair_budget`. Here `held` is true only for a
     weakened proof; `run_prover_stage` adds the formaliser stage's flags.
-    Raise ValueError if `formal` is not `ok`, and what `call` raises
+    Each prover call has `model_timeout_s` to answer. A call that runs out
+    of time ends the loop (`stopped` is `model_timed_out`). Raise ValueError
+    if `formal` is not `ok`, and what else `call` raises
     (`ModelUnavailable`, `BudgetExceeded`, ...).
     """
     if not formal.ok:
@@ -438,16 +458,26 @@ def prove(
         if tokens >= budget.max_tokens:
             stopped = "tokens"
             break
-        reply = call(
-            family,
-            Role.prove,
-            _prompt(formal, last),
-            record_id=record.id,
-            pair=record.pair,
-            ledger=ledger,
-            budget=pair_budget,
-            backends=backends,
-        )
+        try:
+            reply = call(
+                family,
+                Role.prove,
+                _prompt(formal, last),
+                record_id=record.id,
+                pair=record.pair,
+                ledger=ledger,
+                budget=pair_budget,
+                backends=backends,
+                timeout_s=model_timeout_s,
+            )
+        except ModelTimedOut as exc:
+            # The record's outcome, not a stop for the run (bead minilab-7b6e63).
+            # The ledger keeps the call's reservation as its charge.
+            attempts.append(
+                ProofAttempt(outcome="model_timed_out", detail=f"the model call: {exc}")
+            )
+            stopped = "model_timed_out"
+            break
         spent = reply.tokens_in + reply.tokens_out
         tokens += spent
         model = reply.model
@@ -589,6 +619,7 @@ def run_prover_stage(
     backends: Mapping[Family, Backend] | None = None,
     lean_timeout_s: float = DEFAULT_LEAN_TIMEOUT_S,
     judge_timeout_s: float = DEFAULT_JUDGE_TIMEOUT_S,
+    model_timeout_s: float = PROVER_TIMEOUT_S,
 ) -> ProofResult | None:
     """Run the prover on a screened survivor and write its prover stage.
 
@@ -603,7 +634,8 @@ def run_prover_stage(
     `weakened`, `added_hypotheses`, `weakened_statement`, `audit`,
     `reasons`, `prover`, `model`, `proof`, `axioms`, `attempts`, `tokens`,
     `stopped`, and `comparator` (the `Judgement`, with Comparator's report,
-    or None if no proof was judged). A model failure, a spent pair budget, a
+    or None if no proof was judged). A prover call that times out is written
+    as the module describes. Any other model failure, a spent pair budget, a
     Lean time-out on the re-check, Lean timing out on every proof attempt,
     Comparator timing out, or a gate step killed by a signal raises,
     leaving the record unchanged (the ledger still holds each finished
@@ -646,6 +678,7 @@ def run_prover_stage(
         pair_budget=budget,
         backends=backends,
         lean_timeout_s=lean_timeout_s,
+        model_timeout_s=model_timeout_s,
     )
     if result.attempts and all(a.outcome == "timed_out" for a in result.attempts):
         raise LeanTimeout(
