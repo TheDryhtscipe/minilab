@@ -957,6 +957,38 @@ def test_every_attempt_timed_out_raises_and_writes_nothing(
     assert path.read_bytes() == before
 
 
+def test_lean_time_outs_then_a_model_time_out_raise_and_write_nothing(
+    store: RecordStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No attempt got a verdict from Lean or an answer from the model, so the
+    # prover must be able to run again (bead minilab-7b6e63).
+    real = loop.formal_from_source
+
+    def slow(
+        source: str,
+        family: Family | str,
+        model: str,
+        *,
+        timeout_s: float = LEAN_TIMEOUT,
+        attempts: int = 1,
+        proved: bool = False,
+    ) -> FormalOutput:
+        if proved:
+            raise LeanTimeout("Lean hit its time limit")
+        return real(source, family, model, timeout_s=timeout_s, attempts=attempts, proved=proved)
+
+    monkeypatch.setattr(loop, "formal_from_source", slow)
+    record = screened_record(store, NEEDS_INDUCTION)
+    path = store.root / "runs" / RUN / "records" / f"{record.id}.json"
+    before = path.read_bytes()
+    backends = fakes({Family.claude: {"prove": [lean_block(INDUCTION_PROOF)]}})
+    backends[Family.claude].time_out_at = 1
+    with pytest.raises(LeanTimeout):
+        run_stage(store, record, backends)
+    assert len(calls(backends, "prove")) == 2
+    assert path.read_bytes() == before
+
+
 def test_added_hypothesis_with_changed_conclusion_is_refused(store: RecordStore) -> None:
     record = screened_record(store, FALSE)
     changed = "theorem conjecture (x : ℝ) (hx : 0 < x) (h1 : x < 1) : 0 < x := by\n  exact hx"

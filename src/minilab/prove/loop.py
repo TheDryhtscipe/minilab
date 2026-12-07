@@ -54,7 +54,9 @@ statement with the original (`statement_mismatch`):
 
 A Lean time-out on a candidate is that attempt's outcome (`timed_out`), never
 a verdict. If every attempt timed out, `run_prover_stage` raises `LeanTimeout`
-and writes nothing, so the prover can run again.
+and writes nothing, so the prover can run again. It does the same when Lean
+timed out on every proof and the loop then ended on a model time-out: no
+attempt got a verdict.
 
 Each of the prover's own calls has `PROVER_TIMEOUT_S` (45 minutes) to
 answer, longer than the default for other roles, because long thinking is
@@ -62,7 +64,8 @@ what the prover is for. A prover call that runs out of time (`ModelTimedOut`)
 ends the loop: the attempt is `model_timed_out`, the loop stops with
 `model_timed_out`, and the stage is written like any other without a proof,
 so the run goes on to the next record (bead minilab-7b6e63). The ledger
-keeps the call's reservation as its charge. Any other model failure
+keeps the call's reservation as its charge; the attempt's `tokens` is 0,
+because the call printed nothing to count. Any other model failure
 (`ModelUnavailable`) or a spent pair budget (`BudgetExceeded`) raises. The
 hypothesis audit's calls keep the default time limit.
 
@@ -211,7 +214,7 @@ class ProofResult(BaseModel):
     (`judge`): the formaliser's file, or for a weakened proof the same file
     with the restated statement and `sorry` as its proof. `tokens` counts
     the prover's own calls. `model` is the model id of the last reply (None
-    if no call was made). `stopped` says why the loop ended: `proved`,
+    if no reply came back). `stopped` says why the loop ended: `proved`,
     `weakened`, `declined`, `attempts`, `tokens`, `model_timed_out`, or
     `no_prover`.
     """
@@ -680,10 +683,12 @@ def run_prover_stage(
         lean_timeout_s=lean_timeout_s,
         model_timeout_s=model_timeout_s,
     )
-    if result.attempts and all(a.outcome == "timed_out" for a in result.attempts):
+    outcomes = [a.outcome for a in result.attempts]
+    if "timed_out" in outcomes and set(outcomes) <= {"timed_out", "model_timed_out"}:
         raise LeanTimeout(
-            f"Lean timed out on all {len(result.attempts)} of the prover's proofs for "
-            f"{record_id}; the record is unchanged, so the prover can run again"
+            f"Lean timed out on every proof the prover gave for {record_id}"
+            + (", and then a model call timed out" if "model_timed_out" in outcomes else "")
+            + "; the record is unchanged, so the prover can run again"
         )
     verdict: Judgement | None = None
     if result.source is not None:
