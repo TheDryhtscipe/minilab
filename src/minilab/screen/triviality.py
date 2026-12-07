@@ -45,11 +45,18 @@ other model failure (`ModelUnavailable`) or a spent budget
 
 A model's reply gives its first Lean block. If the block restates a
 theorem, the text after the theorem's `:=` is used (`proof_from_reply`).
+A reply with no code fence at all (no ``` and no ~~~) is still read as a
+proof and checked, so a correct proof sent without a fence counts. If Lean
+does not accept it, the model has declined, as in the prover (bead
+minilab-4214af): the attempt is `declined`, its detail keeps the first
+`DECLINE_SHOWN` characters of the reply, and that model gets no more
+attempts. The prompt tells the model to decline this way. A reply with any
+fence, even a malformed or unclosed one, is retried as before.
 
 `near_misses` (which the scorer counts, `score.py`) names each screen that
 nearly succeeded: a tactic or model proof that timed out in Lean, and a
 model proof that compiled with exactly one Lean error. A model call that
-timed out is not a near miss. The model screens are `local`,
+timed out, or a decline, is not a near miss. The model screens are `local`,
 `frontier`, and `corollary`. A proof the text gate or the
 command check refused (a parse error among them) is `refused` and is not a
 near miss. Each name appears once.
@@ -111,7 +118,12 @@ FRONTIER_ORDER: tuple[Family, ...] = (Family.claude, Family.codex)
 """The frontier prover is the first of these the run has. Each runs the model id
 its run's manifest names (`RunManifest.models`)."""
 
-Outcome = Literal["proved", "failed", "timed_out", "refused", "no_proof"]
+Outcome = Literal["proved", "failed", "timed_out", "refused", "no_proof", "declined"]
+
+DECLINE_SHOWN = 8000
+"""Characters of a declining reply kept in its attempt's detail, as in the prover."""
+
+_ANY_FENCE = re.compile(r"```|~~~")
 
 _LEAN_ERROR = re.compile(r"^\d+:\d+: ")
 
@@ -276,7 +288,10 @@ definitions below are part of it.
 
 Reply with one ```lean code block that holds only the tactic proof: the
 lines that go after `:= by`. Do not restate the theorem or write any other
-declaration. Do not use `sorry`, `native_decide`, `set_option`, or comments."""
+declaration. Do not use `sorry`, `native_decide`, `set_option`, or comments.
+
+If you cannot prove it, reply without a code block and say why. You will not
+be asked again."""
     if last is not None:
         proof, errors = last
         prompt += f"""
@@ -289,7 +304,7 @@ Lean refused it:
 
 {fenced(errors, "")}
 
-Write a corrected proof."""
+Write a corrected proof, or reply without a code block if you cannot."""
     return prompt
 
 
@@ -444,7 +459,7 @@ def screen(
     def prove(family: Family, name: str, tries: int) -> ScreenResult | None:
         """`tries` proof attempts by `family`, each retry shown Lean's errors.
 
-        A model time-out ends them early.
+        A model time-out or a decline ends them early.
         """
         last: tuple[str, str] | None = None
         for _ in range(tries):
@@ -464,8 +479,20 @@ def screen(
                     ScreenAttempt(screen=name, outcome="timed_out", detail=f"the model call: {exc}")
                 )
                 return None
+            unfenced = _ANY_FENCE.search(reply.text) is None
             proof = proof_from_reply(reply.text)
             checked = _check(formal, proof, lean_timeout_s, cache)
+            if unfenced and checked.outcome not in ("proved", "timed_out"):
+                # No fence, and Lean did not take it as a proof: the model
+                # declined, and is not asked again (bead minilab-4bbd77).
+                attempts.append(
+                    ScreenAttempt(
+                        screen=name,
+                        outcome="declined",
+                        detail=reply.text.strip()[:DECLINE_SHOWN],
+                    )
+                )
+                return None
             attempts.append(
                 ScreenAttempt(screen=name, outcome=checked.outcome, detail=checked.detail)
             )

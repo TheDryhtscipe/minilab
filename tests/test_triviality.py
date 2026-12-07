@@ -559,6 +559,42 @@ def test_stage_with_a_model_time_out_is_written_not_trivial(store: RecordStore) 
     ).items()
 
 
+PROSE = "I could not find a proof of this theorem; the induction step does not close."
+
+
+def test_unfenced_prose_reply_is_a_decline_that_ends_the_attempts(store: RecordStore) -> None:
+    backends = fakes({"prove": [PROSE], "corollary": [corollary_reply(False)]})
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert not result.proved
+    assert [k for k, _ in backends[Family.claude].prompts] == ["prove"]
+    assert [f for f, _ in calls(backends, "corollary")] == [Family.codex]
+    frontier = [a for a in result.attempts if a.screen == "frontier"]
+    assert [a.outcome for a in frontier] == ["declined"]
+    assert frontier[0].detail == PROSE
+
+
+def test_unfenced_correct_proof_is_accepted(store: RecordStore) -> None:
+    backends = fakes({"prove": [INDUCTION_PROOF]})
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert result.proved and result.proved_by == "frontier"
+    assert result.proof is not None and "induction" in result.proof
+
+
+def test_reply_with_an_unclosed_fence_is_retried(store: RecordStore) -> None:
+    backends = fakes({"prove": ["```lean\nsimp"], "corollary": [corollary_reply(False)]})
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert not result.proved
+    assert [k for k, _ in backends[Family.claude].prompts] == ["prove"] * FRONTIER_ATTEMPTS
+    assert "declined" not in [a.outcome for a in result.attempts]
+
+
+def test_prove_prompt_says_how_to_decline(store: RecordStore) -> None:
+    backends = fakes({"prove": [lean_block("simp")], "corollary": [corollary_reply(False)]})
+    run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    prompts = [p for _, p in calls(backends, "prove")]
+    assert all("reply without a code block" in p for p in prompts)
+
+
 # --- reading a proof from a reply ---
 
 
