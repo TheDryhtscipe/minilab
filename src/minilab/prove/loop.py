@@ -3,12 +3,13 @@
 Build plan doc-5wh, Task 13; design doc-gmj, stage 7; bead minilab-880beb.
 
 `prove` asks the prover family for a proof of the formaliser's `conjecture`,
-and Lean checks every reply. The prover is Claude if the run has it, else
+and Lean checks every reply that holds a candidate. The prover is Claude if the run has it, else
 Codex (`prover_family`, the triviality screen's order). Each
 retry is shown its last reply and why it was not accepted: Lean's errors, the
 reason the file was refused, or the audit's reasons.
 
-The loop stops at the first accepted proof, or when its budget
+The loop stops at the first accepted proof, at the first decline, or when
+its budget
 (`ProverBudget`) is spent: `max_attempts` model calls (default 8) or
 `max_tokens` tokens (default 200,000), counting the input and output of the
 prover's own calls. The token cap is checked before each call, so the last
@@ -26,6 +27,14 @@ A reply is read in one of two ways:
   statement was cut (a binder type or the conclusion over the probe's length
   limit): the comparison below reads only the printed text, so two different
   statements could look the same.
+
+A reply with no code fence at all (no ``` and no ~~~) is still read as a
+tactic proof and checked, so a correct proof sent without a fence counts. If
+Lean does not accept it, the model has declined (bead minilab-4214af): the
+attempt is `declined`, its detail keeps the first `DECLINE_SHOWN` characters
+of the reply, and the loop stops without asking again. The prompt tells the
+model to decline this way. A reply with any fence, even a malformed or
+unclosed one, goes on as before: its errors are shown and the loop retries.
 
 Lean checks the candidate in proved mode (`formal_from_source` with
 `proved=True`): the text gate, the command check, the probe, no `sorry`
@@ -114,6 +123,7 @@ from minilab.screen.triviality import (
 )
 
 __all__ = [
+    "DECLINE_SHOWN",
     "DEFAULT_MAX_ATTEMPTS",
     "DEFAULT_MAX_TOKENS",
     "ProofAttempt",
@@ -133,9 +143,21 @@ DEFAULT_MAX_TOKENS = 200_000
 """Tokens, input and output, of the prover's calls per conjecture."""
 
 Outcome = Literal[
-    "proved", "weakened", "failed", "timed_out", "refused", "no_proof", "audit_rejected"
+    "proved",
+    "weakened",
+    "failed",
+    "timed_out",
+    "refused",
+    "no_proof",
+    "audit_rejected",
+    "declined",
 ]
-Stopped = Literal["proved", "weakened", "attempts", "tokens", "no_prover"]
+Stopped = Literal["proved", "weakened", "attempts", "tokens", "no_prover", "declined"]
+
+DECLINE_SHOWN = 8000
+"""Characters of a declining reply kept in its attempt's detail."""
+
+_ANY_FENCE = re.compile(r"```|~~~")
 
 _DECLARATION = re.compile(r"(?<![\w.'!?])(?:theorem|lemma)\s+conjecture(?![\w'!?.])")
 
@@ -172,7 +194,9 @@ class ProofResult(BaseModel):
     `conjecture` uses. `challenge` is the file `source` is judged against
     (`judge`): the formaliser's file, or for a weakened proof the same file
     with the restated statement and `sorry` as its proof. `tokens` counts
-    the prover's own calls.
+    the prover's own calls. `model` is the model id of the last reply (None
+    if no call was made). `stopped` says why the loop ended: `proved`,
+    `weakened`, `declined`, `attempts`, `tokens`, or `no_prover`.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -319,7 +343,10 @@ declaration, with every binder and the conclusion exactly as above and in the
 same order, only hypotheses added, and its proof after `:= by`. Write no
 other declaration. A proof with added hypotheses is audited and held for
 review; it is not a proof of the theorem as stated, so prove the theorem as
-stated if you can."""
+stated if you can.
+
+If you cannot prove it either way, reply without a code block and say why.
+You will not be asked again."""
     if last is not None:
         shown, why = last
         prompt += f"""
@@ -330,7 +357,7 @@ Your previous reply was:
 
 {why}
 
-Write a corrected proof."""
+Write a corrected proof, or reply without a code block if you cannot."""
     return prompt
 
 
@@ -406,6 +433,7 @@ def prove(
     checked_files: dict[str, _Checked] = {}
     audits: dict[str, AuditResult] = {}
     stopped: Stopped = "attempts"
+    model: str | None = None
     for _ in range(budget.max_attempts):
         if tokens >= budget.max_tokens:
             stopped = "tokens"
@@ -422,6 +450,8 @@ def prove(
         )
         spent = reply.tokens_in + reply.tokens_out
         tokens += spent
+        model = reply.model
+        unfenced = _ANY_FENCE.search(reply.text) is None
         block = extract_lean(reply.text)
         proof = proof_from_reply(reply.text)
         candidate, checked = _candidate(formal, block, proof)
@@ -471,6 +501,18 @@ def prove(
                     tokens=tokens,
                     stopped="weakened",
                 )
+        if unfenced and checked.outcome not in ("proved", "timed_out"):
+            # No fence, and Lean did not take it as a proof: the model
+            # declined, and is not asked again (bead minilab-4214af).
+            attempts.append(
+                ProofAttempt(
+                    outcome="declined",
+                    detail=reply.text.strip()[:DECLINE_SHOWN],
+                    tokens=spent,
+                )
+            )
+            stopped = "declined"
+            break
         attempts.append(
             ProofAttempt(outcome=checked.outcome, detail=checked.detail, proof=proof, tokens=spent)
         )
@@ -490,7 +532,13 @@ def prove(
             )
         last = (block if _restated(formal, block) is not None else proof, _why(checked))
     return ProofResult(
-        proved=False, held=False, prover=family, attempts=attempts, tokens=tokens, stopped=stopped
+        proved=False,
+        held=False,
+        prover=family,
+        model=model,
+        attempts=attempts,
+        tokens=tokens,
+        stopped=stopped,
     )
 
 
