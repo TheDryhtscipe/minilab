@@ -45,13 +45,16 @@ other model failure (`ModelUnavailable`) or a spent budget
 
 A model's reply gives its first Lean block. If the block restates a
 theorem, the text after the theorem's `:=` is used (`proof_from_reply`).
-A reply with no code fence at all (no ``` and no ~~~) is still read as a
-proof and checked, so a correct proof sent without a fence counts. If Lean
-does not accept it, the model has declined, as in the prover (bead
-minilab-4214af): the attempt is `declined`, its detail keeps the first
-`DECLINE_SHOWN` characters of the reply, and that model gets no more
-attempts. The prompt tells the model to decline this way. A reply with any
-fence, even a malformed or unclosed one, is retried as before.
+In the frontier step, a reply with no code fence at all (no ``` and no ~~~)
+is still read as a proof and checked, so a correct proof sent without a
+fence counts. If Lean does not accept it, the model has declined, as in the
+prover (bead minilab-4214af): the attempt is `declined`, its detail keeps
+the first `DECLINE_SHOWN` characters of the reply, and the frontier model
+gets no more attempts. Its prompt tells it to decline this way. A reply with
+any fence, even a malformed or unclosed one, is retried as before. A Lean
+time-out on an unfenced reply is `timed_out` and is retried. The local model
+often leaves out the fence (doc-6yq, decision 1), so for it an unfenced
+reply is never a decline, and its prompt does not mention declining.
 
 `near_misses` (which the scorer counts, `score.py`) names each screen that
 nearly succeeded: a tactic or model proof that timed out in Lean, and a
@@ -280,7 +283,8 @@ def _check(
     return checked
 
 
-def _prove_prompt(formal: FormalOutput, last: tuple[str, str] | None) -> str:
+def _prove_prompt(formal: FormalOutput, last: tuple[str, str] | None, *, decline: bool) -> str:
+    """The proof prompt. With `decline`, it says how to decline (frontier only)."""
     prompt = f"""Prove this Lean 4 theorem. The file starts with `import Mathlib`, and the
 definitions below are part of it.
 
@@ -288,7 +292,9 @@ definitions below are part of it.
 
 Reply with one ```lean code block that holds only the tactic proof: the
 lines that go after `:= by`. Do not restate the theorem or write any other
-declaration. Do not use `sorry`, `native_decide`, `set_option`, or comments.
+declaration. Do not use `sorry`, `native_decide`, `set_option`, or comments."""
+    if decline:
+        prompt += """
 
 If you cannot prove it, reply without a code block and say why. You will not
 be asked again."""
@@ -304,7 +310,8 @@ Lean refused it:
 
 {fenced(errors, "")}
 
-Write a corrected proof, or reply without a code block if you cannot."""
+Write a corrected proof"""
+        prompt += ", or reply without a code block if you cannot." if decline else "."
     return prompt
 
 
@@ -456,10 +463,10 @@ def screen(
         if checked.outcome == "proved":
             return result(name, text, checked.source)
 
-    def prove(family: Family, name: str, tries: int) -> ScreenResult | None:
+    def prove(family: Family, name: str, tries: int, *, decline: bool) -> ScreenResult | None:
         """`tries` proof attempts by `family`, each retry shown Lean's errors.
 
-        A model time-out or a decline ends them early.
+        A model time-out ends them early, and so does a decline if `decline`.
         """
         last: tuple[str, str] | None = None
         for _ in range(tries):
@@ -467,7 +474,7 @@ def screen(
                 reply = call(
                     family,
                     Role.screen,
-                    _prove_prompt(formal, last),
+                    _prove_prompt(formal, last, decline=decline),
                     record_id=record.id,
                     pair=record.pair,
                     ledger=ledger,
@@ -482,7 +489,7 @@ def screen(
             unfenced = _ANY_FENCE.search(reply.text) is None
             proof = proof_from_reply(reply.text)
             checked = _check(formal, proof, lean_timeout_s, cache)
-            if unfenced and checked.outcome not in ("proved", "timed_out"):
+            if decline and unfenced and checked.outcome not in ("proved", "timed_out"):
                 # No fence, and Lean did not take it as a proof: the model
                 # declined, and is not asked again (bead minilab-4bbd77).
                 attempts.append(
@@ -505,7 +512,7 @@ def screen(
 
     families = ledger.manifest.families
     if Family.local in families:
-        found = prove(Family.local, "local", LOCAL_ATTEMPTS)
+        found = prove(Family.local, "local", LOCAL_ATTEMPTS, decline=False)
         if found is not None:
             return found
     else:
@@ -521,7 +528,7 @@ def screen(
         )
     else:
         notes.append(f"the frontier prover was {prover.value}")
-        found = prove(prover, "frontier", FRONTIER_ATTEMPTS)
+        found = prove(prover, "frontier", FRONTIER_ATTEMPTS, decline=True)
         if found is not None:
             return found
 

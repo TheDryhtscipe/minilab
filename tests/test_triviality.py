@@ -39,6 +39,7 @@ from minilab.run import DEFAULT_MODELS, MemoryPolicy, RunManifest, default_model
 from minilab.scheduler import Pair
 from minilab.screen import triviality
 from minilab.screen.triviality import (
+    DECLINE_SHOWN,
     FRONTIER_ATTEMPTS,
     LOCAL_ATTEMPTS,
     TACTICS,
@@ -588,11 +589,77 @@ def test_reply_with_an_unclosed_fence_is_retried(store: RecordStore) -> None:
     assert "declined" not in [a.outcome for a in result.attempts]
 
 
-def test_prove_prompt_says_how_to_decline(store: RecordStore) -> None:
+DECLINE_HINT = "reply without a code block"
+RETRY_ENDING = "Write a corrected proof, or reply without a code block if you cannot."
+
+
+def test_frontier_prompts_say_how_to_decline(store: RecordStore) -> None:
     backends = fakes({"prove": [lean_block("simp")], "corollary": [corollary_reply(False)]})
     run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
     prompts = [p for _, p in calls(backends, "prove")]
-    assert all("reply without a code block" in p for p in prompts)
+    assert len(prompts) == FRONTIER_ATTEMPTS
+    assert DECLINE_HINT in prompts[0]
+    assert RETRY_ENDING not in prompts[0]
+    for retry in prompts[1:]:
+        refused = retry.index("Lean refused it:")
+        assert retry.rstrip().endswith(RETRY_ENDING)
+        assert retry.index(RETRY_ENDING) > refused
+
+
+def test_unfenced_local_reply_is_retried_and_never_a_decline(store: RecordStore) -> None:
+    # The local model often leaves out the fence (doc-6yq, decision 1): for it an
+    # unfenced reply is a format slip, so it keeps its three attempts.
+    backends = fakes(
+        {"prove": [lean_block(INDUCTION_PROOF)]},
+        {Family.local: {"prove": ["simp"]}},
+    )
+    result = run_screen(store, NEEDS_INDUCTION, backends)
+    assert result.proved and result.proved_by == "frontier"
+    local = [p for k, p in backends[Family.local].prompts if k == "prove"]
+    assert len(local) == LOCAL_ATTEMPTS == 3
+    assert all(DECLINE_HINT not in p for p in local)
+    assert all(p.rstrip().endswith("Write a corrected proof.") for p in local[1:])
+    outcomes = [a.outcome for a in result.attempts if a.screen == "local"]
+    assert len(outcomes) == 3 and "declined" not in outcomes
+
+
+def test_reply_fenced_with_tildes_is_retried(store: RecordStore) -> None:
+    backends = fakes({"prove": ["~~~lean\nsimp\n~~~"], "corollary": [corollary_reply(False)]})
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert [k for k, _ in backends[Family.claude].prompts] == ["prove"] * FRONTIER_ATTEMPTS
+    assert "declined" not in [a.outcome for a in result.attempts]
+
+
+def test_lean_time_out_on_an_unfenced_reply_is_retried_not_declined(store: RecordStore) -> None:
+    # As in the prover: a Lean time-out is never a decline, and it is a near miss.
+    # Not a tactic screen's text, whose checked result is cached.
+    backends = fakes({"prove": ["norm_num [g]"], "corollary": [corollary_reply(False)]})
+    ledger = make_ledger(store, (Family.claude, Family.codex))
+    record = make_record()
+    store.create(record)
+    result = screen(
+        probed(NEEDS_INDUCTION),
+        record=record,
+        ledger=ledger,
+        budget=BUDGET,
+        backends=backends,
+        tactic_timeout_s=TACTIC_TIMEOUT,
+        lean_timeout_s=0.01,
+    )
+    assert not result.proved
+    assert [k for k, _ in backends[Family.claude].prompts] == ["prove"] * FRONTIER_ATTEMPTS
+    frontier = [a.outcome for a in result.attempts if a.screen == "frontier"]
+    assert frontier == ["timed_out"] * FRONTIER_ATTEMPTS
+    assert "frontier" in result.near_misses
+
+
+def test_declined_detail_is_cut_to_decline_shown(store: RecordStore) -> None:
+    long = "I cannot prove this. " + "x" * (DECLINE_SHOWN + 500)
+    backends = fakes({"prove": [long], "corollary": [corollary_reply(False)]})
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    [declined] = [a for a in result.attempts if a.screen == "frontier"]
+    assert declined.outcome == "declined"
+    assert declined.detail == long[:DECLINE_SHOWN]
 
 
 # --- reading a proof from a reply ---
