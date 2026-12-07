@@ -35,15 +35,21 @@ definition or theorem after the proof. The prompts show what Lean
 printed (`lean_view`), never the model-written source.
 
 A Lean time-out on a candidate is that candidate's outcome (`timed_out`),
-not an error. A model failure (`ModelUnavailable`) or a spent budget
-(`BudgetExceeded`) raises.
+not an error. So is a model call that runs out of time (`ModelTimedOut`;
+bead minilab-4bbd77): it counts as no proof. The attempt is `timed_out`,
+that model gets no more attempts, and the screen goes on to its next step;
+a time-out of the corollary check ends the screen with no proof. Any
+other model failure (`ModelUnavailable`) or a spent budget
+(`BudgetExceeded`) raises. Claude's proof attempts run at low effort
+(`CLAUDE_ROLE_EFFORT` in `minilab.models.adapter`).
 
 A model's reply gives its first Lean block. If the block restates a
 theorem, the text after the theorem's `:=` is used (`proof_from_reply`).
 
 `near_misses` (which the scorer counts, `score.py`) names each screen that
-nearly succeeded: a tactic or model proof that timed out, and a model proof
-that compiled with exactly one Lean error. The model screens are `local`,
+nearly succeeded: a tactic or model proof that timed out in Lean, and a
+model proof that compiled with exactly one Lean error. A model call that
+timed out is not a near miss. The model screens are `local`,
 `frontier`, and `corollary`. A proof the text gate or the
 command check refused (a parse error among them) is `refused` and is not a
 near miss. Each name appears once.
@@ -83,7 +89,7 @@ from minilab.formalise.formaliser import (
 from minilab.formalise.vacuity import VacuityResult
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, NoChecker, Role, call, pick_checker
-from minilab.models.backends import Backend
+from minilab.models.backends import Backend, ModelTimedOut
 from minilab.records import Family, Record, Stage, StageOutput, Status
 
 TACTICS: tuple[str, ...] = ("exact?", "aesop", "simp", "positivity", "nlinarith")
@@ -395,7 +401,8 @@ def screen(
     `formal` must be an `ok` formalisation. Each tactic gets
     `tactic_timeout_s` plus `STARTUP_ALLOWANCE_S`; each model proof gets
     `lean_timeout_s`. Raise ValueError if `formal` is not `ok`, and what
-    `call` raises (`ModelUnavailable`, `BudgetExceeded`, ...).
+    `call` raises (`ModelUnavailable`, `BudgetExceeded`, ...) except
+    `ModelTimedOut`, which the module describes.
     """
     if not formal.ok:
         raise ValueError("only a formalisation that checked can be screened")
@@ -435,19 +442,28 @@ def screen(
             return result(name, text, checked.source)
 
     def prove(family: Family, name: str, tries: int) -> ScreenResult | None:
-        """`tries` proof attempts by `family`, each retry shown Lean's errors."""
+        """`tries` proof attempts by `family`, each retry shown Lean's errors.
+
+        A model time-out ends them early.
+        """
         last: tuple[str, str] | None = None
         for _ in range(tries):
-            reply = call(
-                family,
-                Role.screen,
-                _prove_prompt(formal, last),
-                record_id=record.id,
-                pair=record.pair,
-                ledger=ledger,
-                budget=budget,
-                backends=backends,
-            )
+            try:
+                reply = call(
+                    family,
+                    Role.screen,
+                    _prove_prompt(formal, last),
+                    record_id=record.id,
+                    pair=record.pair,
+                    ledger=ledger,
+                    budget=budget,
+                    backends=backends,
+                )
+            except ModelTimedOut as exc:
+                attempts.append(
+                    ScreenAttempt(screen=name, outcome="timed_out", detail=f"the model call: {exc}")
+                )
+                return None
             proof = proof_from_reply(reply.text)
             checked = _check(formal, proof, lean_timeout_s, cache)
             attempts.append(
@@ -487,16 +503,22 @@ def screen(
     except NoChecker as exc:
         notes.append(f"no corollary check: {exc}")
         return result()
-    reply = call(
-        checker,
-        Role.corollary,
-        _corollary_prompt(formal),
-        record_id=record.id,
-        pair=record.pair,
-        ledger=ledger,
-        budget=budget,
-        backends=backends,
-    )
+    try:
+        reply = call(
+            checker,
+            Role.corollary,
+            _corollary_prompt(formal),
+            record_id=record.id,
+            pair=record.pair,
+            ledger=ledger,
+            budget=budget,
+            backends=backends,
+        )
+    except ModelTimedOut as exc:
+        attempts.append(
+            ScreenAttempt(screen="corollary", outcome="timed_out", detail=f"the model call: {exc}")
+        )
+        return result()
     claim = _parse_corollary(reply.text)
     if claim is None:
         attempts.append(
@@ -686,7 +708,8 @@ def run_triviality_stage(
 
     The stage's data: `screened`, `trivial`, `held`, `hold_reasons`,
     `reasons`, `proved_by`, `proof`, `corollary_of`, `near_misses`, and
-    `attempts`. A model failure or a Lean time-out on the re-check raises,
+    `attempts`. A model failure other than a time-out (see the module), or a
+    Lean time-out on the re-check, raises,
     leaving the record unchanged (the ledger still holds the charge of
     each model call that finished). Return the screen's result, or None if
     nothing was screened.

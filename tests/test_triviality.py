@@ -24,7 +24,7 @@ from minilab.formalise.formaliser import FormalOutput, formal_from_source
 from minilab.formalise.vacuity import VacuityResult, WitnessCheck
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, Role
-from minilab.models.backends import Backend, ModelReply, ModelUnavailable
+from minilab.models.backends import Backend, ModelReply, ModelTimedOut, ModelUnavailable
 from minilab.records import (
     ACTIVE_FAMILIES,
     Family,
@@ -98,6 +98,8 @@ class FakeBackend:
         self.replies = {k: list(v) for k, v in replies.items()}
         self.prompts: list[tuple[str, str]] = []
         self.fail = False
+        self.errors: dict[str, BaseException] = {}
+        """An exception to raise for a kind of prompt."""
 
     def run(
         self, prompt: str, *, cwd: Path, env: Mapping[str, str], timeout_s: float
@@ -106,6 +108,8 @@ class FakeBackend:
         self.prompts.append((kind, prompt))
         if self.fail:
             raise ModelUnavailable("usage limit reached")
+        if kind in self.errors:
+            raise self.errors[kind]
         queue = self.replies.get(kind, [])
         text = queue.pop(0) if len(queue) > 1 else (queue[0] if queue else "")
         return ModelReply(text=text, tokens_in=10, tokens_out=10, estimated=False, model="fake-1")
@@ -478,6 +482,81 @@ def test_frontier_model_failure_raises(store: RecordStore) -> None:
     backends[Family.claude].fail = True
     with pytest.raises(ModelUnavailable):
         run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+
+
+# --- model time-outs and declines (bead minilab-4bbd77) ---
+
+
+def timed_out(family: Family) -> ModelTimedOut:
+    return ModelTimedOut(f"{family.value}: timed out after 900.0 s")
+
+
+def test_frontier_time_out_ends_its_attempts_and_the_screen_goes_on(store: RecordStore) -> None:
+    # Claude formalised, so Codex makes the corollary check after Claude times out.
+    backends = fakes({"corollary": [corollary_reply(False)]})
+    backends[Family.claude].errors["prove"] = timed_out(Family.claude)
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert not result.proved
+    assert [k for k, _ in backends[Family.claude].prompts] == ["prove"]
+    assert [f for f, _ in calls(backends, "corollary")] == [Family.codex]
+    model_attempts = result.attempts[len(TACTICS) :]
+    assert [(a.screen, a.outcome) for a in model_attempts] == [
+        ("frontier", "timed_out"),
+        ("corollary", "no_proof"),
+    ]
+    assert "timed out after 900.0 s" in model_attempts[0].detail
+    # A model time-out is not a near miss; only Lean's time-outs and one-error proofs are.
+    assert "frontier" not in result.near_misses
+
+
+def test_local_time_out_goes_on_to_the_frontier(store: RecordStore) -> None:
+    backends = fakes({"prove": [lean_block(INDUCTION_PROOF)]})
+    backends[Family.local].errors["prove"] = timed_out(Family.local)
+    result = run_screen(store, NEEDS_INDUCTION, backends)
+    assert result.proved and result.proved_by == "frontier"
+    assert [k for k, _ in backends[Family.local].prompts] == ["prove"]
+    assert [(a.screen, a.outcome) for a in result.attempts[len(TACTICS) :]] == [
+        ("local", "timed_out"),
+        ("frontier", "proved"),
+    ]
+    assert "local" not in result.near_misses
+
+
+def test_corollary_time_out_is_its_attempt_and_not_trivial(store: RecordStore) -> None:
+    backends = fakes({"prove": [lean_block("simp")]})
+    backends[Family.codex].errors["corollary"] = timed_out(Family.codex)
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert not result.proved
+    assert [f for f, _ in calls(backends, "corollary")] == [Family.codex]
+    last = result.attempts[-1]
+    assert (last.screen, last.outcome) == ("corollary", "timed_out")
+    assert "corollary" not in result.near_misses
+
+
+@pytest.mark.parametrize("kind", ["prove", "corollary"])
+def test_a_failure_that_is_not_a_time_out_still_raises(store: RecordStore, kind: str) -> None:
+    backends = fakes({"prove": [lean_block("simp")]})
+    family = Family.claude if kind == "prove" else Family.codex
+    backends[family].errors[kind] = ModelUnavailable("claude: exit 1: usage limit reached")
+    with pytest.raises(ModelUnavailable) as caught:
+        run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert not isinstance(caught.value, ModelTimedOut)
+
+
+def test_stage_with_a_model_time_out_is_written_not_trivial(store: RecordStore) -> None:
+    record = screened_record(store, NEEDS_INDUCTION, formaliser_data())
+    backends = fakes({"prove": [lean_block("simp")], "corollary": [corollary_reply(False)]})
+    backends[Family.claude].errors["prove"] = timed_out(Family.claude)
+    run_stage(store, record, backends)
+    after = store.load(record.id)
+    assert after.status is Status.survived
+    data = after.stages[Stage.triviality].data
+    assert data["screened"] is True and data["trivial"] is False
+    attempts = data["attempts"]
+    assert isinstance(attempts, list)
+    assert {"screen": "frontier", "outcome": "timed_out"}.items() <= cast(
+        dict[str, JsonValue], attempts[len(TACTICS) + LOCAL_ATTEMPTS]
+    ).items()
 
 
 # --- reading a proof from a reply ---
