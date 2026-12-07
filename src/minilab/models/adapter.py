@@ -17,6 +17,8 @@
   pair can overrun its budget by the last admitted call's tokens, plus, for
   each call that was in flight with it, what that call spent beyond its
   reservation.
+- A Claude call in a role that `CLAUDE_ROLE_EFFORT` names runs at that
+  effort (`--effort`), on a copy of the run's Claude backend.
 - Every call runs isolated: a fresh empty temporary working directory, removed
   afterwards, and an environment reduced to an allowlist, so no
   `ANTHROPIC_*` or other credential or tool-routing variable reaches the tool.
@@ -58,9 +60,11 @@ from minilab.models.backends import (
     Backend,
     ClaudeBackend,
     CodexBackend,
+    Effort,
     LocalBackend,
     ModelNotStarted,
     ModelReply,
+    ModelTimedOut,
     ModelUnavailable,
     estimate_tokens,
 )
@@ -74,8 +78,10 @@ __all__ = [
     "Budget",
     "FamilyRetired",
     "BudgetExceeded",
+    "CLAUDE_ROLE_EFFORT",
     "ModelNotStarted",
     "ModelReply",
+    "ModelTimedOut",
     "ModelUnavailable",
     "NoChecker",
     "Role",
@@ -131,6 +137,12 @@ ROLE_STAGE: dict[Role, Stage] = {
 """The stage each role's cost is charged to. Curating and grading the benchmark
 have no pipeline stage of their own; they are charged to the queue. They are
 meant to run under their own run id and manifest, not a benchmark run's ledger."""
+
+CLAUDE_ROLE_EFFORT: dict[Role, Effort] = {Role.screen: "low"}
+"""The `--effort` of a Claude call in each role; a role not named here keeps the
+tool's default. The triviality screen's proof attempts run at low effort, so a
+hard theorem cannot make Claude think without limit (user decision on bead
+minilab-4bbd77). Codex's effort is set for every call (`CODEX_CONFIG`)."""
 
 ENV_ALLOWLIST: frozenset[str] = frozenset(
     {
@@ -294,10 +306,11 @@ def call(
     larger than the manifest's; `KeyError` for a record id that names no
     stored record; `BudgetExceeded` if the pair's spend is at or over the
     budget; and `ModelUnavailable` if the tool fails (`ModelNotStarted` if it
-    failed before it started). Each of these is raised before the call except
-    `ModelUnavailable`. Any exception the backend raises after the tool
-    started is charged as a failed, estimated call and raised again: input is
-    the larger of the reported count and the prompt estimate; output is the
+    failed before it started, `ModelTimedOut` if it ran out of time). Each
+    of these is raised before the call except `ModelUnavailable`. Any
+    exception the backend raises after the tool started is charged as a
+    failed, estimated call and raised again: input is the larger of the
+    reported count and the prompt estimate; output is the
     count the backend gives (for the output cap, an estimate of the bytes
     read), else an estimate of the tool's stdout, at most the output
     reservation, if the tool ended the call itself within
@@ -335,6 +348,9 @@ def call(
             f"the {family} backend runs {backend.model}, but run {ledger.run_id}'s "
             f"manifest names {ledger.manifest.model_of(family)}"
         )
+    effort = CLAUDE_ROLE_EFFORT.get(role)
+    if effort is not None and isinstance(backend, ClaudeBackend):
+        backend = backend.with_effort(effort)
     stage = ROLE_STAGE[role]
     reserve = min(estimate_tokens(prompt) + budget.reserve_output_tokens, MAX_TOKENS)
     with ledger.pair_lock(pair):

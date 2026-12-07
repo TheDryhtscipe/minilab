@@ -35,15 +35,31 @@ definition or theorem after the proof. The prompts show what Lean
 printed (`lean_view`), never the model-written source.
 
 A Lean time-out on a candidate is that candidate's outcome (`timed_out`),
-not an error. A model failure (`ModelUnavailable`) or a spent budget
-(`BudgetExceeded`) raises.
+not an error. So is a model call that runs out of time (`ModelTimedOut`;
+bead minilab-4bbd77): it counts as no proof. The attempt is `timed_out`,
+that model gets no more attempts, and the screen goes on to its next step;
+a time-out of the corollary check ends the screen with no proof. Any
+other model failure (`ModelUnavailable`) or a spent budget
+(`BudgetExceeded`) raises. Claude's proof attempts run at low effort
+(`CLAUDE_ROLE_EFFORT` in `minilab.models.adapter`).
 
 A model's reply gives its first Lean block. If the block restates a
 theorem, the text after the theorem's `:=` is used (`proof_from_reply`).
+In the frontier step, a reply with no code fence at all (no ``` and no ~~~)
+is still read as a proof and checked, so a correct proof sent without a
+fence counts. If Lean does not accept it, the model has declined, as in the
+prover (bead minilab-4214af): the attempt is `declined`, its detail keeps
+the first `DECLINE_SHOWN` characters of the reply, and the frontier model
+gets no more attempts. Its prompt tells it to decline this way. A reply with
+any fence, even a malformed or unclosed one, is retried as before. A Lean
+time-out on an unfenced reply is `timed_out` and is retried. The local model
+often leaves out the fence (doc-6yq, decision 1), so for it an unfenced
+reply is never a decline, and its prompt does not mention declining.
 
 `near_misses` (which the scorer counts, `score.py`) names each screen that
-nearly succeeded: a tactic or model proof that timed out, and a model proof
-that compiled with exactly one Lean error. The model screens are `local`,
+nearly succeeded: a tactic or model proof that timed out in Lean, and a
+model proof that compiled with exactly one Lean error. A model call that
+timed out, or a decline, is not a near miss. The model screens are `local`,
 `frontier`, and `corollary`. A proof the text gate or the
 command check refused (a parse error among them) is `refused` and is not a
 near miss. Each name appears once.
@@ -83,7 +99,7 @@ from minilab.formalise.formaliser import (
 from minilab.formalise.vacuity import VacuityResult
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, NoChecker, Role, call, pick_checker
-from minilab.models.backends import Backend
+from minilab.models.backends import Backend, ModelTimedOut
 from minilab.records import Family, Record, Stage, StageOutput, Status
 
 TACTICS: tuple[str, ...] = ("exact?", "aesop", "simp", "positivity", "nlinarith")
@@ -105,7 +121,12 @@ FRONTIER_ORDER: tuple[Family, ...] = (Family.claude, Family.codex)
 """The frontier prover is the first of these the run has. Each runs the model id
 its run's manifest names (`RunManifest.models`)."""
 
-Outcome = Literal["proved", "failed", "timed_out", "refused", "no_proof"]
+Outcome = Literal["proved", "failed", "timed_out", "refused", "no_proof", "declined"]
+
+DECLINE_SHOWN = 8000
+"""Characters of a declining reply kept in its attempt's detail, as in the prover."""
+
+_ANY_FENCE = re.compile(r"```|~~~")
 
 _LEAN_ERROR = re.compile(r"^\d+:\d+: ")
 
@@ -262,7 +283,8 @@ def _check(
     return checked
 
 
-def _prove_prompt(formal: FormalOutput, last: tuple[str, str] | None) -> str:
+def _prove_prompt(formal: FormalOutput, last: tuple[str, str] | None, *, decline: bool) -> str:
+    """The proof prompt. With `decline`, it says how to decline (frontier only)."""
     prompt = f"""Prove this Lean 4 theorem. The file starts with `import Mathlib`, and the
 definitions below are part of it.
 
@@ -271,6 +293,11 @@ definitions below are part of it.
 Reply with one ```lean code block that holds only the tactic proof: the
 lines that go after `:= by`. Do not restate the theorem or write any other
 declaration. Do not use `sorry`, `native_decide`, `set_option`, or comments."""
+    if decline:
+        prompt += """
+
+If you cannot prove it, reply without a code block and say why. You will not
+be asked again."""
     if last is not None:
         proof, errors = last
         prompt += f"""
@@ -283,7 +310,8 @@ Lean refused it:
 
 {fenced(errors, "")}
 
-Write a corrected proof."""
+Write a corrected proof"""
+        prompt += ", or reply without a code block if you cannot." if decline else "."
     return prompt
 
 
@@ -395,7 +423,8 @@ def screen(
     `formal` must be an `ok` formalisation. Each tactic gets
     `tactic_timeout_s` plus `STARTUP_ALLOWANCE_S`; each model proof gets
     `lean_timeout_s`. Raise ValueError if `formal` is not `ok`, and what
-    `call` raises (`ModelUnavailable`, `BudgetExceeded`, ...).
+    `call` raises (`ModelUnavailable`, `BudgetExceeded`, ...) except
+    `ModelTimedOut`, which the module describes.
     """
     if not formal.ok:
         raise ValueError("only a formalisation that checked can be screened")
@@ -434,22 +463,43 @@ def screen(
         if checked.outcome == "proved":
             return result(name, text, checked.source)
 
-    def prove(family: Family, name: str, tries: int) -> ScreenResult | None:
-        """`tries` proof attempts by `family`, each retry shown Lean's errors."""
+    def prove(family: Family, name: str, tries: int, *, decline: bool) -> ScreenResult | None:
+        """`tries` proof attempts by `family`, each retry shown Lean's errors.
+
+        A model time-out ends them early, and so does a decline if `decline`.
+        """
         last: tuple[str, str] | None = None
         for _ in range(tries):
-            reply = call(
-                family,
-                Role.screen,
-                _prove_prompt(formal, last),
-                record_id=record.id,
-                pair=record.pair,
-                ledger=ledger,
-                budget=budget,
-                backends=backends,
-            )
+            try:
+                reply = call(
+                    family,
+                    Role.screen,
+                    _prove_prompt(formal, last, decline=decline),
+                    record_id=record.id,
+                    pair=record.pair,
+                    ledger=ledger,
+                    budget=budget,
+                    backends=backends,
+                )
+            except ModelTimedOut as exc:
+                attempts.append(
+                    ScreenAttempt(screen=name, outcome="timed_out", detail=f"the model call: {exc}")
+                )
+                return None
+            unfenced = _ANY_FENCE.search(reply.text) is None
             proof = proof_from_reply(reply.text)
             checked = _check(formal, proof, lean_timeout_s, cache)
+            if decline and unfenced and checked.outcome not in ("proved", "timed_out"):
+                # No fence, and Lean did not take it as a proof: the model
+                # declined, and is not asked again (bead minilab-4bbd77).
+                attempts.append(
+                    ScreenAttempt(
+                        screen=name,
+                        outcome="declined",
+                        detail=reply.text.strip()[:DECLINE_SHOWN],
+                    )
+                )
+                return None
             attempts.append(
                 ScreenAttempt(screen=name, outcome=checked.outcome, detail=checked.detail)
             )
@@ -462,7 +512,7 @@ def screen(
 
     families = ledger.manifest.families
     if Family.local in families:
-        found = prove(Family.local, "local", LOCAL_ATTEMPTS)
+        found = prove(Family.local, "local", LOCAL_ATTEMPTS, decline=False)
         if found is not None:
             return found
     else:
@@ -478,7 +528,7 @@ def screen(
         )
     else:
         notes.append(f"the frontier prover was {prover.value}")
-        found = prove(prover, "frontier", FRONTIER_ATTEMPTS)
+        found = prove(prover, "frontier", FRONTIER_ATTEMPTS, decline=True)
         if found is not None:
             return found
 
@@ -487,16 +537,22 @@ def screen(
     except NoChecker as exc:
         notes.append(f"no corollary check: {exc}")
         return result()
-    reply = call(
-        checker,
-        Role.corollary,
-        _corollary_prompt(formal),
-        record_id=record.id,
-        pair=record.pair,
-        ledger=ledger,
-        budget=budget,
-        backends=backends,
-    )
+    try:
+        reply = call(
+            checker,
+            Role.corollary,
+            _corollary_prompt(formal),
+            record_id=record.id,
+            pair=record.pair,
+            ledger=ledger,
+            budget=budget,
+            backends=backends,
+        )
+    except ModelTimedOut as exc:
+        attempts.append(
+            ScreenAttempt(screen="corollary", outcome="timed_out", detail=f"the model call: {exc}")
+        )
+        return result()
     claim = _parse_corollary(reply.text)
     if claim is None:
         attempts.append(
@@ -686,7 +742,8 @@ def run_triviality_stage(
 
     The stage's data: `screened`, `trivial`, `held`, `hold_reasons`,
     `reasons`, `proved_by`, `proof`, `corollary_of`, `near_misses`, and
-    `attempts`. A model failure or a Lean time-out on the re-check raises,
+    `attempts`. A model failure other than a time-out (see the module), or a
+    Lean time-out on the re-check, raises,
     leaving the record unchanged (the ledger still holds the charge of
     each model call that finished). Return the screen's result, or None if
     nothing was screened.

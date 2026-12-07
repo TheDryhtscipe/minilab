@@ -10,7 +10,8 @@ or invalid, it estimates that count at 4 characters per token and sets
 Any failure raises `ModelUnavailable`: a non-zero exit, a timeout, output that
 does not parse, a reply with no text, or an error the tool reports. A failure
 before the tool started (a missing binary, a prompt that cannot be passed to
-the tool) raises its subclass `ModelNotStarted`. When a failed call's output
+the tool) raises its subclass `ModelNotStarted`, and a timeout its subclass
+`ModelTimedOut`. When a failed call's output
 still reports the tokens it used, the exception carries them, so the adapter
 can charge them. A backend never returns a reply for a failed call.
 
@@ -48,7 +49,7 @@ import time
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
@@ -117,6 +118,15 @@ class ModelUnavailable(Exception):
 
 class ModelNotStarted(ModelUnavailable):
     """The call failed before the tool started, so it used no tokens."""
+
+
+class ModelTimedOut(ModelUnavailable):
+    """The call ran past its time limit and was stopped. No reply exists.
+
+    A subclass, so that every caller of `ModelUnavailable` treats it as before,
+    and a caller that can go on without the reply (the triviality screen) can
+    tell a time-out from other failures.
+    """
 
 
 class ModelReply(BaseModel):
@@ -212,8 +222,8 @@ def run_command(
     succeeded or not, the whole group is killed, so the tool's child processes
     do not outlive it. On a timeout the group is killed at once; if a child
     that left the group still holds the output pipes, they are closed after
-    `KILL_WAIT_S` seconds rather than waited on. Raise `ModelUnavailable` on a
-    timeout, and `ToolExit` (a `ModelUnavailable`) on a non-zero exit; the
+    `KILL_WAIT_S` seconds rather than waited on. Raise `ModelTimedOut` (a
+    `ModelUnavailable`) on a timeout, and `ToolExit` (a `ModelUnavailable`) on a non-zero exit; the
     message carries the end of stderr.
 
     At most `MAX_OUTPUT_BYTES` of stdout are kept in memory. If the tool
@@ -253,7 +263,7 @@ def run_command(
         except subprocess.TimeoutExpired as exc:
             _killpg(proc.pid)
             _drain_then_close(proc)
-            raise ModelUnavailable(f"{tool}: timed out after {timeout_s} s") from exc
+            raise ModelTimedOut(f"{tool}: timed out after {timeout_s} s") from exc
         except _Overflow as exc:
             _killpg(proc.pid)
             _drain_then_close(proc, read=False)
@@ -509,12 +519,26 @@ def parse_claude(raw: str, *, prompt: str = "") -> ModelReply:
     return _reply(text, tokens_in, tokens_out, model or "claude", prompt)
 
 
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+"""The levels of `claude --effort`."""
+
+
 class ClaudeBackend:
+    """`claude -p` with the isolation flags. `effort`, if set, becomes `--effort`;
+    if not, the tool's default effort applies."""
+
     family = Family.claude
 
-    def __init__(self, *, model: str, binary: str = "claude") -> None:
+    def __init__(
+        self, *, model: str, binary: str = "claude", effort: Effort | None = None
+    ) -> None:
         self.model = model
         self.binary = binary
+        self.effort: Effort | None = effort
+
+    def with_effort(self, effort: Effort) -> "ClaudeBackend":
+        """A copy of this backend that runs at `effort`; this one is unchanged."""
+        return ClaudeBackend(model=self.model, binary=self.binary, effort=effort)
 
     def argv(self) -> list[str]:
         argv = [
@@ -527,6 +551,8 @@ class ClaudeBackend:
             "--strict-mcp-config",
             "--no-session-persistence",
         ]
+        if self.effort is not None:
+            argv += ["--effort", self.effort]
         return argv + ["--model", self.model]
 
     def run(
@@ -841,7 +867,7 @@ class LocalBackend:
                     timeout=timeout_s,
                 )
         except httpx.TimeoutException as exc:
-            raise ModelUnavailable(f"ollama: timed out after {timeout_s} s") from exc
+            raise ModelTimedOut(f"ollama: timed out after {timeout_s} s") from exc
         except httpx.HTTPError as exc:
             raise ModelUnavailable(f"ollama: {exc}") from exc
         try:

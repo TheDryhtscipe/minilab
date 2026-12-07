@@ -24,7 +24,7 @@ from minilab.formalise.formaliser import FormalOutput, formal_from_source
 from minilab.formalise.vacuity import VacuityResult, WitnessCheck
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget, Role
-from minilab.models.backends import Backend, ModelReply, ModelUnavailable
+from minilab.models.backends import Backend, ModelReply, ModelTimedOut, ModelUnavailable
 from minilab.records import (
     ACTIVE_FAMILIES,
     Family,
@@ -39,6 +39,7 @@ from minilab.run import DEFAULT_MODELS, MemoryPolicy, RunManifest, default_model
 from minilab.scheduler import Pair
 from minilab.screen import triviality
 from minilab.screen.triviality import (
+    DECLINE_SHOWN,
     FRONTIER_ATTEMPTS,
     LOCAL_ATTEMPTS,
     TACTICS,
@@ -98,6 +99,8 @@ class FakeBackend:
         self.replies = {k: list(v) for k, v in replies.items()}
         self.prompts: list[tuple[str, str]] = []
         self.fail = False
+        self.errors: dict[str, BaseException] = {}
+        """An exception to raise for a kind of prompt."""
 
     def run(
         self, prompt: str, *, cwd: Path, env: Mapping[str, str], timeout_s: float
@@ -106,6 +109,8 @@ class FakeBackend:
         self.prompts.append((kind, prompt))
         if self.fail:
             raise ModelUnavailable("usage limit reached")
+        if kind in self.errors:
+            raise self.errors[kind]
         queue = self.replies.get(kind, [])
         text = queue.pop(0) if len(queue) > 1 else (queue[0] if queue else "")
         return ModelReply(text=text, tokens_in=10, tokens_out=10, estimated=False, model="fake-1")
@@ -478,6 +483,183 @@ def test_frontier_model_failure_raises(store: RecordStore) -> None:
     backends[Family.claude].fail = True
     with pytest.raises(ModelUnavailable):
         run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+
+
+# --- model time-outs and declines (bead minilab-4bbd77) ---
+
+
+def timed_out(family: Family) -> ModelTimedOut:
+    return ModelTimedOut(f"{family.value}: timed out after 900.0 s")
+
+
+def test_frontier_time_out_ends_its_attempts_and_the_screen_goes_on(store: RecordStore) -> None:
+    # Claude formalised, so Codex makes the corollary check after Claude times out.
+    backends = fakes({"corollary": [corollary_reply(False)]})
+    backends[Family.claude].errors["prove"] = timed_out(Family.claude)
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert not result.proved
+    assert [k for k, _ in backends[Family.claude].prompts] == ["prove"]
+    assert [f for f, _ in calls(backends, "corollary")] == [Family.codex]
+    model_attempts = result.attempts[len(TACTICS) :]
+    assert [(a.screen, a.outcome) for a in model_attempts] == [
+        ("frontier", "timed_out"),
+        ("corollary", "no_proof"),
+    ]
+    assert "timed out after 900.0 s" in model_attempts[0].detail
+    # A model time-out is not a near miss; only Lean's time-outs and one-error proofs are.
+    assert "frontier" not in result.near_misses
+
+
+def test_local_time_out_goes_on_to_the_frontier(store: RecordStore) -> None:
+    backends = fakes({"prove": [lean_block(INDUCTION_PROOF)]})
+    backends[Family.local].errors["prove"] = timed_out(Family.local)
+    result = run_screen(store, NEEDS_INDUCTION, backends)
+    assert result.proved and result.proved_by == "frontier"
+    assert [k for k, _ in backends[Family.local].prompts] == ["prove"]
+    assert [(a.screen, a.outcome) for a in result.attempts[len(TACTICS) :]] == [
+        ("local", "timed_out"),
+        ("frontier", "proved"),
+    ]
+    assert "local" not in result.near_misses
+
+
+def test_corollary_time_out_is_its_attempt_and_not_trivial(store: RecordStore) -> None:
+    backends = fakes({"prove": [lean_block("simp")]})
+    backends[Family.codex].errors["corollary"] = timed_out(Family.codex)
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert not result.proved
+    assert [f for f, _ in calls(backends, "corollary")] == [Family.codex]
+    last = result.attempts[-1]
+    assert (last.screen, last.outcome) == ("corollary", "timed_out")
+    assert "corollary" not in result.near_misses
+
+
+@pytest.mark.parametrize("kind", ["prove", "corollary"])
+def test_a_failure_that_is_not_a_time_out_still_raises(store: RecordStore, kind: str) -> None:
+    backends = fakes({"prove": [lean_block("simp")]})
+    family = Family.claude if kind == "prove" else Family.codex
+    backends[family].errors[kind] = ModelUnavailable("claude: exit 1: usage limit reached")
+    with pytest.raises(ModelUnavailable) as caught:
+        run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert not isinstance(caught.value, ModelTimedOut)
+
+
+def test_stage_with_a_model_time_out_is_written_not_trivial(store: RecordStore) -> None:
+    record = screened_record(store, NEEDS_INDUCTION, formaliser_data())
+    backends = fakes({"prove": [lean_block("simp")], "corollary": [corollary_reply(False)]})
+    backends[Family.claude].errors["prove"] = timed_out(Family.claude)
+    run_stage(store, record, backends)
+    after = store.load(record.id)
+    assert after.status is Status.survived
+    data = after.stages[Stage.triviality].data
+    assert data["screened"] is True and data["trivial"] is False
+    attempts = data["attempts"]
+    assert isinstance(attempts, list)
+    assert {"screen": "frontier", "outcome": "timed_out"}.items() <= cast(
+        dict[str, JsonValue], attempts[len(TACTICS) + LOCAL_ATTEMPTS]
+    ).items()
+
+
+PROSE = "I could not find a proof of this theorem; the induction step does not close."
+
+
+def test_unfenced_prose_reply_is_a_decline_that_ends_the_attempts(store: RecordStore) -> None:
+    backends = fakes({"prove": [PROSE], "corollary": [corollary_reply(False)]})
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert not result.proved
+    assert [k for k, _ in backends[Family.claude].prompts] == ["prove"]
+    assert [f for f, _ in calls(backends, "corollary")] == [Family.codex]
+    frontier = [a for a in result.attempts if a.screen == "frontier"]
+    assert [a.outcome for a in frontier] == ["declined"]
+    assert frontier[0].detail == PROSE
+
+
+def test_unfenced_correct_proof_is_accepted(store: RecordStore) -> None:
+    backends = fakes({"prove": [INDUCTION_PROOF]})
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert result.proved and result.proved_by == "frontier"
+    assert result.proof is not None and "induction" in result.proof
+
+
+def test_reply_with_an_unclosed_fence_is_retried(store: RecordStore) -> None:
+    backends = fakes({"prove": ["```lean\nsimp"], "corollary": [corollary_reply(False)]})
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert not result.proved
+    assert [k for k, _ in backends[Family.claude].prompts] == ["prove"] * FRONTIER_ATTEMPTS
+    assert "declined" not in [a.outcome for a in result.attempts]
+
+
+DECLINE_HINT = "reply without a code block"
+RETRY_ENDING = "Write a corrected proof, or reply without a code block if you cannot."
+
+
+def test_frontier_prompts_say_how_to_decline(store: RecordStore) -> None:
+    backends = fakes({"prove": [lean_block("simp")], "corollary": [corollary_reply(False)]})
+    run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    prompts = [p for _, p in calls(backends, "prove")]
+    assert len(prompts) == FRONTIER_ATTEMPTS
+    assert DECLINE_HINT in prompts[0]
+    assert RETRY_ENDING not in prompts[0]
+    for retry in prompts[1:]:
+        refused = retry.index("Lean refused it:")
+        assert retry.rstrip().endswith(RETRY_ENDING)
+        assert retry.index(RETRY_ENDING) > refused
+
+
+def test_unfenced_local_reply_is_retried_and_never_a_decline(store: RecordStore) -> None:
+    # The local model often leaves out the fence (doc-6yq, decision 1): for it an
+    # unfenced reply is a format slip, so it keeps its three attempts.
+    backends = fakes(
+        {"prove": [lean_block(INDUCTION_PROOF)]},
+        {Family.local: {"prove": ["simp"]}},
+    )
+    result = run_screen(store, NEEDS_INDUCTION, backends)
+    assert result.proved and result.proved_by == "frontier"
+    local = [p for k, p in backends[Family.local].prompts if k == "prove"]
+    assert len(local) == LOCAL_ATTEMPTS == 3
+    assert all(DECLINE_HINT not in p for p in local)
+    assert all(p.rstrip().endswith("Write a corrected proof.") for p in local[1:])
+    outcomes = [a.outcome for a in result.attempts if a.screen == "local"]
+    assert len(outcomes) == 3 and "declined" not in outcomes
+
+
+def test_reply_fenced_with_tildes_is_retried(store: RecordStore) -> None:
+    backends = fakes({"prove": ["~~~lean\nsimp\n~~~"], "corollary": [corollary_reply(False)]})
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    assert [k for k, _ in backends[Family.claude].prompts] == ["prove"] * FRONTIER_ATTEMPTS
+    assert "declined" not in [a.outcome for a in result.attempts]
+
+
+def test_lean_time_out_on_an_unfenced_reply_is_retried_not_declined(store: RecordStore) -> None:
+    # As in the prover: a Lean time-out is never a decline, and it is a near miss.
+    # Not a tactic screen's text, whose checked result is cached.
+    backends = fakes({"prove": ["norm_num [g]"], "corollary": [corollary_reply(False)]})
+    ledger = make_ledger(store, (Family.claude, Family.codex))
+    record = make_record()
+    store.create(record)
+    result = screen(
+        probed(NEEDS_INDUCTION),
+        record=record,
+        ledger=ledger,
+        budget=BUDGET,
+        backends=backends,
+        tactic_timeout_s=TACTIC_TIMEOUT,
+        lean_timeout_s=0.01,
+    )
+    assert not result.proved
+    assert [k for k, _ in backends[Family.claude].prompts] == ["prove"] * FRONTIER_ATTEMPTS
+    frontier = [a.outcome for a in result.attempts if a.screen == "frontier"]
+    assert frontier == ["timed_out"] * FRONTIER_ATTEMPTS
+    assert "frontier" in result.near_misses
+
+
+def test_declined_detail_is_cut_to_decline_shown(store: RecordStore) -> None:
+    long = "I cannot prove this. " + "x" * (DECLINE_SHOWN + 500)
+    backends = fakes({"prove": [long], "corollary": [corollary_reply(False)]})
+    result = run_screen(store, NEEDS_INDUCTION, backends, (Family.claude, Family.codex))
+    [declined] = [a for a in result.attempts if a.screen == "frontier"]
+    assert declined.outcome == "declined"
+    assert declined.detail == long[:DECLINE_SHOWN]
 
 
 # --- reading a proof from a reply ---
