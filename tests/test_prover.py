@@ -33,6 +33,7 @@ from minilab.models.adapter import Budget
 from minilab.models.backends import ModelReply, ModelUnavailable
 from minilab.prove import loop
 from minilab.prove.loop import (
+    DECLINE_SHOWN,
     DEFAULT_MAX_ATTEMPTS,
     DEFAULT_MAX_TOKENS,
     ProofResult,
@@ -433,33 +434,41 @@ DECLINE = (
 )
 
 
-def no_lean(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Record every file the prover sends to Lean, and check none."""
+def lean_checks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every file the prover sends to Lean; Lean still checks it."""
     sent: list[str] = []
+    real = loop.formal_from_source
 
-    def refuse(source: str, *args: object, **kwargs: object) -> FormalOutput:
+    def spy(
+        source: str,
+        family: Family,
+        model: str,
+        *,
+        timeout_s: float,
+        attempts: int = 1,
+        proved: bool = False,
+    ) -> FormalOutput:
         sent.append(source)
-        raise AssertionError("a declined reply reached Lean")
+        return real(source, family, model, timeout_s=timeout_s, attempts=attempts, proved=proved)
 
-    monkeypatch.setattr(loop, "formal_from_source", refuse)
+    monkeypatch.setattr(loop, "formal_from_source", spy)
     return sent
 
 
-def test_reply_without_lean_block_ends_the_loop(
+def test_reply_without_a_fence_that_lean_refuses_ends_the_loop(
     store: RecordStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Smoke run smoke-itopt-5: Claude declined 7 times and each reply went to Lean.
+    # Smoke run smoke-itopt-5: Claude declined 7 times and was asked again each time.
     record = screened_record(store, FALSE)
-    sent = no_lean(monkeypatch)
+    sent = lean_checks(monkeypatch)
     backends = fakes({Family.claude: {"prove": [DECLINE]}})
     result = run_stage(store, record, backends)
     assert result is not None and not result.proved and not result.held
     assert len(calls(backends, "prove")) == 1
-    assert sent == []
+    assert len(sent) == 1
     assert result.stopped == "declined"
     assert [a.outcome for a in result.attempts] == ["declined"]
-    assert "Tweedie" in result.attempts[0].detail
-    assert result.attempts[0].proof == ""
+    assert result.attempts[0].detail == DECLINE
     saved = store.load(record.id)
     assert saved.status is Status.survived
     assert saved.stages[Stage.prover].data["stopped"] == "declined"
@@ -477,28 +486,54 @@ def test_decline_after_a_failed_attempt_stops(store: RecordStore) -> None:
     assert result.stopped == "declined"
 
 
-def test_prompt_says_how_to_decline(store: RecordStore, monkeypatch: pytest.MonkeyPatch) -> None:
-    record = screened_record(store, FALSE)
-    no_lean(monkeypatch)
-    backends = fakes({Family.claude: {"prove": [DECLINE]}})
-    run_stage(store, record, backends)
-    prompt = calls(backends, "prove")[0][1]
-    assert "without a code block" in prompt and "not be asked again" in prompt
-
-
-def test_unclosed_block_is_a_decline(store: RecordStore, monkeypatch: pytest.MonkeyPatch) -> None:
-    record = screened_record(store, FALSE)
-    sent = no_lean(monkeypatch)
-    backends = fakes({Family.claude: {"prove": ["```lean\nnlinarith [sq_nonneg x]\n"]}})
+def test_unfenced_correct_proof_is_proved(store: RecordStore) -> None:
+    # Before the decline rule, a bare proof with no fence was accepted; it still is.
+    record = screened_record(store, NEEDS_INDUCTION)
+    backends = fakes({Family.claude: {"prove": [INDUCTION_PROOF + "\n"]}})
     result = run_stage(store, record, backends)
-    assert result is not None and result.stopped == "declined" and sent == []
+    assert result is not None and result.proved and result.stopped == "proved"
 
 
-def test_model_is_named_when_nothing_is_proved(
-    store: RecordStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_long_decline_is_kept_up_to_the_limit(store: RecordStore) -> None:
     record = screened_record(store, FALSE)
-    no_lean(monkeypatch)
+    text = "x" * (DECLINE_SHOWN + 50) + " KEY REASON"
+    backends = fakes({Family.claude: {"prove": [text]}})
+    result = run_stage(store, record, backends)
+    assert result is not None and result.stopped == "declined"
+    assert result.attempts[0].detail == text[:DECLINE_SHOWN]
+
+
+def test_prompts_say_how_to_decline(store: RecordStore) -> None:
+    record = screened_record(store, NEEDS_INDUCTION)
+    backends = fakes({Family.claude: {"prove": [lean_block("simp"), DECLINE]}})
+    run_stage(store, record, backends)
+    first, retry = (p for _, p in calls(backends, "prove"))
+    assert "without a code block" in first and "not be asked again" in first
+    assert retry.rstrip().endswith("or reply without a code block if you cannot.")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "```lean\nnlinarith [sq_nonneg x]\n",
+        "```lean\r\nnlinarith [sq_nonneg x]\r\n```\r\n",
+        "```lean4 -- proof\nnlinarith [sq_nonneg x]\n```\n",
+        "~~~lean\nnlinarith [sq_nonneg x]\n~~~\n",
+    ],
+    ids=["unclosed", "crlf", "text-after-tag", "tildes"],
+)
+def test_malformed_fence_is_retried_not_declined(store: RecordStore, reply: str) -> None:
+    # A reply cut off at the output limit, or a formatting slip, is not a decline.
+    record = screened_record(store, FALSE)
+    backends = fakes({Family.claude: {"prove": [reply]}})
+    result = run_stage(store, record, backends, ProverBudget(max_attempts=2, max_tokens=10**9))
+    assert result is not None and result.stopped == "attempts"
+    assert len(calls(backends, "prove")) == 2
+    assert "declined" not in [a.outcome for a in result.attempts]
+
+
+def test_model_is_named_when_nothing_is_proved(store: RecordStore) -> None:
+    record = screened_record(store, FALSE)
     backends = fakes({Family.claude: {"prove": [DECLINE]}})
     result = run_stage(store, record, backends)
     assert result is not None and result.model == "fake-1"
@@ -641,7 +676,8 @@ def test_added_hypothesis_the_audit_rejects_is_not_held(store: RecordStore) -> N
     record = screened_record(store, FALSE)
     backends = fakes(
         {
-            Family.claude: {"prove": [lean_block(WEAKENED), ""]},
+            # The second reply is an empty block: no proof, and not a decline.
+            Family.claude: {"prove": [lean_block(WEAKENED), "```lean\n```\n"]},
             Family.codex: {"audit": [audit_reply(hx="matches", h1="begs_question")]},
         }
     )

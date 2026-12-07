@@ -1079,19 +1079,13 @@ Write the whole file again, fixed."""
 _FENCE = re.compile(r"```[ \t]*(?P<lang>[A-Za-z0-9_+-]*)[ \t]*\n(?P<body>.*?)\n?```", re.DOTALL)
 
 
-def lean_block(text: str) -> str | None:
-    """The first closed ```lean block of a reply (or an unlabelled one), or None."""
+def extract_lean(text: str) -> str:
+    """The first ```lean block of a reply (or an unlabelled one), else the whole reply."""
     for found in _FENCE.finditer(text):
         if found.group("lang").lower() in ("lean", "lean4", ""):
             body = found.group("body")
             return body if body.endswith("\n") else body + "\n"
-    return None
-
-
-def extract_lean(text: str) -> str:
-    """The first ```lean block of a reply (or an unlabelled one), else the whole reply."""
-    block = lean_block(text)
-    return text if block is None else block
+    return text
 
 
 def formalise(
