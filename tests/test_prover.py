@@ -30,12 +30,18 @@ from minilab.lean import comparator
 from minilab.lean.comparator import Judgement
 from minilab.ledger import Ledger
 from minilab.models.adapter import Budget
-from minilab.models.backends import ModelReply, ModelUnavailable
+from minilab.models.backends import (
+    DEFAULT_TIMEOUT_S,
+    ModelReply,
+    ModelTimedOut,
+    ModelUnavailable,
+)
 from minilab.prove import loop
 from minilab.prove.loop import (
     DECLINE_SHOWN,
     DEFAULT_MAX_ATTEMPTS,
     DEFAULT_MAX_TOKENS,
+    PROVER_TIMEOUT_S,
     ProofResult,
     ProverBudget,
     prove,
@@ -101,15 +107,22 @@ class FakeBackend:
         self.replies = {k: list(v) for k, v in replies.items()}
         self.tokens = tokens
         self.prompts: list[tuple[str, str]] = []
+        self.timeouts: list[tuple[str, float]] = []
         self.fail = False
+        self.time_out_at: int | None = None
+        """The 0-based index of the prove call that times out, if any."""
 
     def run(
         self, prompt: str, *, cwd: Path, env: Mapping[str, str], timeout_s: float
     ) -> ModelReply:
         kind = kind_of(prompt)
         self.prompts.append((kind, prompt))
+        self.timeouts.append((kind, timeout_s))
         if self.fail:
             raise ModelUnavailable("usage limit reached")
+        if kind == "prove" and self.time_out_at is not None:
+            if sum(1 for k, _ in self.prompts if k == "prove") - 1 == self.time_out_at:
+                raise ModelTimedOut(f"claude: timed out after {timeout_s} s")
         queue = self.replies.get(kind, [])
         text = queue.pop(0) if len(queue) > 1 else (queue[0] if queue else "")
         return ModelReply(
@@ -759,6 +772,62 @@ def test_model_failure_leaves_record_unchanged(store: RecordStore) -> None:
     assert path.read_bytes() == before
 
 
+def test_model_time_out_ends_the_attempts_and_writes_the_stage(store: RecordStore) -> None:
+    # Bead minilab-7b6e63: a model time-out in the prover is that record's
+    # outcome, not a stop for the whole run.
+    record = screened_record(store, FALSE)
+    backends = fakes({Family.claude: {"prove": [lean_block("simp")]}})
+    backends[Family.claude].time_out_at = 0
+    result = run_stage(store, record, backends)
+    assert result is not None and not result.proved and not result.held
+    assert result.stopped == "model_timed_out"
+    assert [a.outcome for a in result.attempts] == ["model_timed_out"]
+    assert "timed out" in result.attempts[0].detail
+    assert len(calls(backends, "prove")) == 1
+    saved = store.load(record.id)
+    assert saved.status is Status.survived
+    data = saved.stages[Stage.prover].data
+    assert data["attempted"] is True and data["stopped"] == "model_timed_out"
+
+
+def test_model_time_out_after_a_failed_proof_keeps_the_earlier_attempt(
+    store: RecordStore,
+) -> None:
+    record = screened_record(store, FALSE)
+    backends = fakes({Family.claude: {"prove": [lean_block("simp")]}})
+    backends[Family.claude].time_out_at = 1
+    result = run_stage(store, record, backends)
+    assert result is not None and result.stopped == "model_timed_out"
+    assert [a.outcome for a in result.attempts] == ["failed", "model_timed_out"]
+    assert len(calls(backends, "prove")) == 2
+    assert result.model == "fake-1"
+    assert Stage.prover in store.load(record.id).stages
+
+
+def test_prover_calls_get_the_longer_wall(store: RecordStore) -> None:
+    assert 2700.0 <= PROVER_TIMEOUT_S <= 3600.0 and PROVER_TIMEOUT_S > DEFAULT_TIMEOUT_S
+    record = screened_record(store, FALSE)
+    backends = fakes({Family.claude: {"prove": [lean_block("simp")]}})
+    run_stage(store, record, backends, ProverBudget(max_attempts=2, max_tokens=10**9))
+    walls = [t for k, t in backends[Family.claude].timeouts if k == "prove"]
+    assert walls == [PROVER_TIMEOUT_S, PROVER_TIMEOUT_S]
+
+
+def test_the_audit_keeps_the_default_wall(store: RecordStore, fake_judge: FakeJudge) -> None:
+    # Only the prover's own calls get the longer wall.
+    record = screened_record(store, FALSE)
+    backends = fakes(
+        {
+            Family.claude: {"prove": [lean_block(WEAKENED)]},
+            Family.codex: {"audit": [audit_reply(hx="matches", h1="weakening")]},
+        }
+    )
+    result = run_stage(store, record, backends)
+    assert result is not None and result.weakened
+    assert [t for k, t in backends[Family.claude].timeouts if k == "prove"] == [PROVER_TIMEOUT_S]
+    assert [t for k, t in backends[Family.codex].timeouts if k == "audit"] == [DEFAULT_TIMEOUT_S]
+
+
 def test_stage_needs_a_screened_survivor(store: RecordStore) -> None:
     record = make_record()
     store.create(record)
@@ -885,6 +954,38 @@ def test_every_attempt_timed_out_raises_and_writes_nothing(
     backends = fakes({Family.claude: {"prove": [lean_block(INDUCTION_PROOF)]}})
     with pytest.raises(LeanTimeout):
         run_stage(store, record, backends, ProverBudget(max_attempts=2))
+    assert path.read_bytes() == before
+
+
+def test_lean_time_outs_then_a_model_time_out_raise_and_write_nothing(
+    store: RecordStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No attempt got a verdict from Lean or an answer from the model, so the
+    # prover must be able to run again (bead minilab-7b6e63).
+    real = loop.formal_from_source
+
+    def slow(
+        source: str,
+        family: Family | str,
+        model: str,
+        *,
+        timeout_s: float = LEAN_TIMEOUT,
+        attempts: int = 1,
+        proved: bool = False,
+    ) -> FormalOutput:
+        if proved:
+            raise LeanTimeout("Lean hit its time limit")
+        return real(source, family, model, timeout_s=timeout_s, attempts=attempts, proved=proved)
+
+    monkeypatch.setattr(loop, "formal_from_source", slow)
+    record = screened_record(store, NEEDS_INDUCTION)
+    path = store.root / "runs" / RUN / "records" / f"{record.id}.json"
+    before = path.read_bytes()
+    backends = fakes({Family.claude: {"prove": [lean_block(INDUCTION_PROOF)]}})
+    backends[Family.claude].time_out_at = 1
+    with pytest.raises(LeanTimeout):
+        run_stage(store, record, backends)
+    assert len(calls(backends, "prove")) == 2
     assert path.read_bytes() == before
 
 

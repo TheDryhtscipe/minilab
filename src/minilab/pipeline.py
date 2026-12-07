@@ -24,11 +24,13 @@ What stops what:
 
 - A model failure (`ModelUnavailable`, including a usage limit), an
   unusable sandbox, Lean not starting, or MuninnDB failing on a read stops
-  the whole run. One exception: a model time-out (`ModelTimedOut`) in the
+  the whole run. Two exceptions: a model time-out (`ModelTimedOut`) in the
   triviality screen is caught there and counts as no proof (bead
-  minilab-4bbd77); a time-out anywhere else still stops the run. The
-  record being worked on is left as it was, since every stage raises
-  before it writes. `RunOutcome.stopped` says why.
+  minilab-4bbd77), and one in the prover's own calls ends that record's
+  prover attempts, and its prover stage is written (bead minilab-7b6e63). A
+  time-out anywhere else still stops the run. The record being worked on is
+  left as it was, since every stage raises before it writes.
+  `RunOutcome.stopped` says why.
 - `BudgetExceeded` stops that pair only. Its records stay where they are;
   the other pairs go on. A run whose only unfinished work is on spent pairs
   counts as finished ("stops cleanly on budget").
