@@ -43,6 +43,7 @@ from minilab.models.backends import (
     ClaudeBackend,
     CodexBackend,
     LocalBackend,
+    ModelTimedOut,
     OutputTooLarge,
     _exchange,  # pyright: ignore[reportPrivateUsage]
     estimate_tokens,
@@ -393,7 +394,7 @@ def test_run_command_timeout_kills_and_raises(tmp_path: Path) -> None:
     # leave the call waiting for the grandchild.
     script = "import subprocess, time; subprocess.Popen(['sleep', '30']); time.sleep(30)"
     started = time.monotonic()
-    with pytest.raises(ModelUnavailable, match="timed out"):
+    with pytest.raises(ModelTimedOut, match="timed out"):
         run_command([sys.executable, "-c", script], stdin="", cwd=tmp_path,
                     env=scrubbed_env(), timeout_s=0.5)
     assert time.monotonic() - started < 10, "the whole process group must be killed"
@@ -401,8 +402,9 @@ def test_run_command_timeout_kills_and_raises(tmp_path: Path) -> None:
 
 def test_run_command_nonzero_exit_and_missing_binary(tmp_path: Path) -> None:
     argv = [sys.executable, "-c", "import sys; sys.stderr.write('boom'); sys.exit(3)"]
-    with pytest.raises(ModelUnavailable, match="boom"):
+    with pytest.raises(ModelUnavailable, match="boom") as caught:
         run_command(argv, stdin="", cwd=tmp_path, env=scrubbed_env(), timeout_s=10)
+    assert not isinstance(caught.value, ModelTimedOut), "an exit is not a time-out"
     with pytest.raises(ModelUnavailable):
         run_command(["/nonexistent/tool"], stdin="", cwd=tmp_path, env=scrubbed_env(),
                     timeout_s=10)
@@ -426,6 +428,52 @@ def test_backend_command_lines_carry_isolation_flags() -> None:
                     "plugins"):
         assert feature in codex
     assert codex[-3:] == ["--model", "gpt-test", "-"]
+
+
+def test_claude_backend_effort_flag() -> None:
+    plain = ClaudeBackend(model="claude-test", binary="/bin/claude-x")
+    assert "--effort" not in plain.argv()
+    low = plain.with_effort("low")
+    argv = low.argv()
+    assert argv[argv.index("--effort") + 1] == "low"
+    assert argv.count("--effort") == 1
+    assert (low.model, low.binary, low.effort) == ("claude-test", "/bin/claude-x", "low")
+    # The copy keeps every isolation flag, and the original is unchanged.
+    assert [a for a in argv if a not in ("--effort", "low")] == plain.argv()
+    assert plain.effort is None and "--effort" not in plain.argv()
+    direct = ClaudeBackend(model="claude-test", effort="high").argv()
+    assert direct[direct.index("--effort") + 1] == "high"
+
+
+_CLAUDE_ARGV = """
+import json, sys
+sys.stdin.read()
+print(json.dumps([
+    {"type": "system", "subtype": "init", "model": "claude-fake"},
+    {"type": "result", "subtype": "success", "is_error": False,
+     "result": json.dumps(sys.argv[1:]),
+     "usage": {"input_tokens": 11, "output_tokens": 4}},
+]))
+"""
+
+
+def test_only_screen_calls_run_claude_at_low_effort(big_ledger: Ledger, tmp_path: Path) -> None:
+    # The triviality screen's proof attempts run at low effort (bead minilab-4bbd77);
+    # the prover and every other role keep the tool's default.
+    tool = _tool(tmp_path, "claude_argv", _CLAUDE_ARGV)
+    backend = ClaudeBackend(model=DEFAULT_MODELS[Family.claude], binary=tool)
+    seen: dict[Role, list[str]] = {}
+    for role in Role:
+        reply = call(Family.claude, role, "prompt", record_id=None, pair=PAIR,
+                     ledger=big_ledger, budget=Budget(tokens_per_pair=100_000),
+                     backends={Family.claude: backend})
+        seen[role] = json.loads(reply.text)
+    screen = seen.pop(Role.screen)
+    assert screen[screen.index("--effort") + 1] == "low"
+    assert screen.count("--effort") == 1
+    for role, argv in seen.items():
+        assert "--effort" not in argv, role
+    assert backend.effort is None, "the run's backend is not changed"
 
 
 def test_default_backends_pass_the_manifests_model_ids(ledger: Ledger) -> None:
@@ -1256,7 +1304,7 @@ def test_local_backend_timeout(tmp_path: Path) -> None:
     backend = LocalBackend(
         model=DEFAULT_MODELS[Family.local], transport=httpx.MockTransport(handler)
     )
-    with pytest.raises(ModelUnavailable, match="timed out"):
+    with pytest.raises(ModelTimedOut, match="timed out"):
         backend.run("hi", cwd=tmp_path, env={}, timeout_s=0.1)
 
 
