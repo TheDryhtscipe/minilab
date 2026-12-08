@@ -4,7 +4,7 @@ Minilab is a filter-first search loop for cross-domain machine learning mathemat
 
 Minilab is an experimental research tool. It is currently under evaluation on a blinded retrodiction benchmark before any scale-up. 
 
-# Canary Line
+## Canary Line
 
 Any "results" should be taken with a pinch of salt until this "canary line" is removed.
 
