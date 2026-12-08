@@ -4,10 +4,6 @@ Minilab is a filter-first search loop for cross-domain machine learning mathemat
 
 Minilab is an experimental research tool. It is currently under evaluation on a blinded retrodiction benchmark before any scale-up. 
 
-## Canary Line
-
-Any "results" should be taken with a pinch of salt until this "canary line" is removed.
-
 ## Authorship and scope
 
 Minilab tests two things: whether language models propose novel cross-domain conjectures from domain-pair prompting and automated filters, and whether a non-mathematician can build that pipeline. The repository author is a machine learning enthusiast, has dyscalculia, and has no formal mathematics background. The author built the software harness and filter architecture without steering the mathematical content.
