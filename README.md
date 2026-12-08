@@ -2,7 +2,11 @@
 
 Minilab is a filter-first search loop for cross-domain machine learning mathematics. It pairs two mathematical domains, asks language models to propose conjectures, and runs each conjecture through Python and Lean 4 filters. Only surviving conjectures, proved non-trivial results, and certified kills with tested mechanisms reach the human review queue.
 
-Minilab is an experimental research tool. It is currently under evaluation on a blinded retrodiction benchmark before any scale-up.
+Minilab is an experimental research tool. It is currently under evaluation on a blinded retrodiction benchmark before any scale-up. 
+
+# Canary Line
+
+Any "results" should be taken with a pinch of salt until this "canary line" is removed.
 
 ## Authorship and scope
 
