@@ -1,0 +1,174 @@
+# Minilab
+
+Minilab is a filter-first search loop for cross-domain machine learning mathematics. It pairs two mathematical domains, asks language models to propose conjectures, and runs each conjecture through Python and Lean 4 filters. Only surviving conjectures, proved non-trivial results, and certified kills with tested mechanisms reach the human review queue.
+
+Minilab is an experimental research tool. It is currently under evaluation on a blinded retrodiction benchmark before any scale-up.
+
+## Authorship and scope
+
+Minilab tests two things: whether language models propose novel cross-domain conjectures from domain-pair prompting and automated filters, and whether a non-mathematician can build that pipeline. The repository author is a machine learning enthusiast, has dyscalculia, and has no formal mathematics background. The author built the software harness and filter architecture without steering the mathematical content.
+
+All conjectures, Python encodings, literature checks, Lean 4 formalisations, and follow-up triage outputs come from the models and verification scripts rather than from the author. See [Authorship and non-mathematician design premise of Minilab](docs/context/authorship-and-non-mathematician-design-premise-of.md).
+
+## Core principles
+
+- Code and Lean 4 decide verdicts, while language models propose conjectures and write encodings.
+- Every kill requires a certificate recomputed from library code on two independent encodings. Every survival requires a search coverage report.
+- A model family never checks its own work.
+- Every model call runs in an empty temporary working directory with file tools, web tools, and MCP disabled.
+- Untrusted model code never runs in the host process. Python encodings run under `bwrap` and a systemd user scope; Lean checks run under `bwrap` with code generation disabled by `Minilab.Guard`.
+
+## Domains
+
+Minilab selects pairs from ten domains defined in `src/minilab/scheduler.py`, giving 45 unordered pairs:
+
+- `optimisation`: convex and nonconvex optimisation
+- `information-theory`: information theory
+- `probability`: probability and concentration
+- `hd-statistics`: high-dimensional statistics
+- `random-matrices`: random matrices and linear algebra
+- `optimal-transport`: optimal transport
+- `kernels`: kernels and approximation theory
+- `gradient-flows`: gradient flows and dynamical systems
+- `information-geometry`: information geometry
+- `graphs-spectral`: graph theory and spectral methods
+
+## Pipeline stages
+
+Each conjecture is stored as a JSON record under `runs/<run_id>/records/`. Each stage reads the record and appends its own fields without editing earlier stages.
+
+1. Pair scheduler (`src/minilab/scheduler.py`): picks domain pairs from `state/pairs.json`, weighted toward less visited pairs, or reads an explicit JSON pair list.
+2. Generator (`src/minilab/generate/`): proposes conjectures with explicit assumptions, a domain of validity, and a finite family of test instances. Supports `plain` mode (one prompt) and `structured` mode (elicit, abstract, cross). Claims without a finite test family get status `untestable`.
+3. Encoding (`src/minilab/encoding/`): two different model families write independent Python encodings of the conjecture. A script compares margins and predicates on shared random samples. Disagreement sets status `ambiguous` and creates a sharpened child record.
+4. Falsifier (`src/minilab/falsify/`, `src/minilab/certify/`): searches for counterexamples, optionally reformulating the parametrisation. A `killed` verdict requires a library-checked certificate confirmed on both encodings at repeated higher precision. Supported certificates are exact rational, `python-flint` interval enclosure, and primal and dual bounds. Kills can carry a tested structural mechanism.
+5. Known-result filter (`src/minilab/literature/`): searches Loogle, the arXiv API, and MathOverflow (Stack Exchange API) with an optional submission date cap. Downloaded arXiv PDFs convert locally through sandboxed `pdftotext`.
+6. Formaliser (`src/minilab/formalise/`): translates the conjecture into Lean 4 and runs a vacuity check. It also runs a cross-family English round-trip translation and audits extra hypotheses.
+7. Triviality screen (`src/minilab/screen/`): tests `exact?`, `aesop`, `simp`, `positivity`, and `nlinarith` before spending prover budget. It also runs local model, frontier model, and corollary checks.
+8. Prover loop (`src/minilab/prove/`, `src/minilab/lean/comparator.py`): attempts Lean 4 proofs with compiler feedback under per-record attempt and token caps. Accepted proofs undergo kernel-level verification with `lake comparator`.
+9. Scorer and human queue (`src/minilab/score.py`, `src/minilab/queue.py`): ranks queued items by triviality near misses and lexical statement-to-proof compression.
+
+## Model families
+
+Default families in `src/minilab/run.py`:
+
+| Family | Default model | Role | Backend |
+|---|---|---|---|
+| `claude` | `claude-opus-5-5` | Generator, frontier prover, encoder | `claude -p` |
+| `codex` | `gpt-6.2-astra` | Checker, second encoder | `codex exec` |
+| `local` | `qwen3.5:4b` | Triviality screen | Ollama HTTP API |
+
+Gemini is retired (`minilab-fb5ed0`) and refused on new runs because headless Antigravity CLI calls from another harness risk account bans. Saved manifests and records that name Gemini still load.
+
+## Requirements
+
+- Linux with `bwrap` (bubblewrap) and systemd user scopes (`systemd-run --user`).
+- Python 3.13 or newer and `uv`.
+- Lean 4 toolchain `leanprover/lean4:v4.37.0-rc1` (`elan`, `lake`) and `lake comparator`.
+- `pdftotext` (Poppler) for local arXiv PDF conversion.
+- Model tools matching `--families`: `claude`, `codex`, and a running Ollama server.
+- Optional: a MuninnDB MCP endpoint (`MUNINN_MCP_TOKEN` or `~/.muninn/mcp.token`) for cross-run memory (`pair` or `all` policies) and finished-record sync.
+
+## Setup and checks
+
+Install Python dependencies and build the Lean guard module:
+
+```bash
+uv sync
+cd lean && lake exe cache get && lake build
+```
+
+Run the offline test suite and static checks:
+
+```bash
+uv run pytest
+uv run pyright
+uv run ruff check
+```
+
+`uv run pytest` skips `@pytest.mark.live` tests by default and runs with four `pytest-xdist` workers. `uv run pyright` runs in strict mode on `src/` and `tests/`. `uv run ruff check` enforces linting rules and bans `typing.Any`.
+
+Verify model isolation before benchmark runs:
+
+```bash
+uv run python scripts/probe_isolation.py
+```
+
+## CLI reference
+
+Every command accepts `--root PATH` to set the directory holding `runs/` and `state/` (default: the current directory).
+
+### Start a run
+
+```bash
+uv run minilab run --mode <plain|structured> --budget-tokens-per-pair <N> [OPTIONS]
+```
+
+Options:
+
+- `--mode`: generation mode, `plain` or `structured` (required).
+- `--budget-tokens-per-pair`: total input and output tokens allowed per pair across all calls (required).
+- `--pairs`: `auto` or a JSON file of `[domain, domain]` lists (default: `auto`).
+- `--pair-count`: number of pairs picked when `--pairs` is `auto` (default: `1`).
+- `--memory`: MuninnDB read policy, `blind`, `pair`, or `all` (default: `blind`).
+- `--memory-before`: ISO timestamp capping memory reads (requires `pair` or `all`).
+- `--literature-before`: `YYYY-MM-DD` submission date cap for arXiv and MathOverflow.
+- `--families`: comma-separated model families (default: `claude,codex,local`).
+- `--conjectures-per-family`: conjectures requested per generating family per pair (default: `4`).
+- `--run-id`: explicit run identifier (default: `<mode>-YYYYMMDD-HHMMSS`).
+- `--seed`: seed for pair selection and falsifier search (default: `0`).
+- `--benchmark`: require benchmark blinding rules (`blind` memory, literature cap on or before `2026-06-30`, at most 8 pairs, and isolated families).
+
+Exit codes: `0` when finished, `1` on configuration or lock error, `2` when stopped early or waiting for resume.
+
+### Resume a run
+
+```bash
+uv run minilab resume <run_id> [--root PATH]
+```
+
+Continues from each record's last written stage.
+
+### Inspect and review the human queue
+
+```bash
+uv run minilab queue <run_id> [--root PATH]
+uv run minilab review <record_id> --verdict <interesting|not-interesting|known> [--note TEXT] [--root PATH]
+```
+
+`minilab queue` displays ranked items and starts review timing. `minilab review` stores the verdict on the record and logs review minutes to the ledger.
+
+### Print a cost report
+
+```bash
+uv run minilab report <run_id> [--root PATH]
+```
+
+Reports total tokens, machine hours, review hours, tokens and hours per reviewed survivor, and per-family shares.
+
+## Preliminary results: bench-plain-1
+
+Six surviving candidates from run `bench-plain-1` underwent follow-up mathematical and numerical triage on 8 December 2026. Three remained open conjectures, two were disproved (`g-0e791b3d` and `g-771ea8b7`), and one is true by a five-line elementary proof (`g-17356e4c`).
+
+- `g-79e092ab` (`graphs-spectral` and `random-matrices`): For every finite simple graph $G$ with at least one edge, $\mathbb{E}_s[\lambda_{\max}(A_s)] \ge \frac{\sqrt{3}}{2}\mu(G)$ under uniform random edge signings, with equality at $C_3$. Unproved Lean 4 statement (`sorry`): [g_79e092ab_signed_matching_root.lean](lean/conjectures/bench_plain_1/g_79e092ab_signed_matching_root.lean).
+- `g-bdcbaf0c` (`gradient-flows` and `kernels`): For the von Mises energy on $(S^1)^n$ ($\kappa > 0$, $n \ge 2$), all local minimisers are equispaced and have strictly positive definite transverse Hessians. Euclidean gradient flow converges for almost every initial point. Cohn and Kumar (2007) give global optimality, while short-range concavity near zero blocks convex-potential proofs. Unproved Lean 4 statement (`sorry`): [g_bdcbaf0c_von_mises_circle.lean](lean/conjectures/bench_plain_1/g_bdcbaf0c_von_mises_circle.lean).
+- `g-dfc93d92` (`graphs-spectral` and `random-matrices`): Over all finite simple graphs $G$ with at least one edge, $\sup_G \mathrm{Var}_s(\lambda_{\max}(A_s)) \le 1/2$, with observed values peaking near $0.298$ around $K_{20}$ to $K_{30}$. Both exact Efron-Stein ($3/4$ on $C_3$) and Gaussian comparison ($0.523$ on $K_6$) fail to reach $1/2$. Unproved Lean 4 statement (`sorry`): [g_dfc93d92_signed_variance.lean](lean/conjectures/bench_plain_1/g_dfc93d92_signed_variance.lean).
+
+Full statements, verification details, counterexamples, Lean formalisation fixes, and the five-line proof are in [Bench-plain-1 conjecture triage](docs/reference/bench-plain-1-conjecture-triage_-open-conjectures-.md).
+
+## Repository layout
+
+- `src/minilab/`: Python package containing pipeline stages, model adapter, sandbox, Lean runner, and CLI.
+- `lean/`: Lean 4 project containing `Minilab/Guard.lean`, pinned Mathlib (`v4.37.0-rc1`), and standalone conjecture statements under `lean/conjectures/`.
+- `tests/`: Automated tests and pilot validation fixtures.
+- `scripts/`: Live isolation probe (`probe_isolation.py`) and helper scripts.
+- `docs/`: Point-in-time design decisions and build plan exported from DOCA.
+- `runs/`: Per-run manifests, records, cost ledgers, and driver logs.
+
+## Documentation
+
+The full design and build plan live in DOCA and are mirrored as point-in-time documents under `docs/`:
+
+- [Minilab design](docs/decisions/minilab-design_-a-filter-first-search-loop-for-cro.md)
+- [Minilab build plan](docs/guides/minilab-build-plan.md)
+- [Authorship and non-mathematician design premise of Minilab](docs/context/authorship-and-non-mathematician-design-premise-of.md)
+- [Bench-plain-1 conjecture triage](docs/reference/bench-plain-1-conjecture-triage_-open-conjectures-.md)
