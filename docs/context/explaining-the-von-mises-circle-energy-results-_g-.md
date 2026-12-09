@@ -4,7 +4,7 @@ title: Explaining the von Mises circle energy results (g-bdcbaf0c)
 type: context
 scope: public
 created_at: '2026-12-09T20:08:33.520850Z'
-updated_at: '2026-12-09T20:09:28.068615Z'
+updated_at: '2026-12-09T20:45:55.808676Z'
 summary: 'Non-expert explainer for the von Mises circle energy work (g-bdcbaf0c):
   what the problem is, why it matters, what is proved versus open, and honest verification
   limits.'
@@ -44,7 +44,7 @@ Short-range flatness creates balanced uneven arrangements, such as clumps of sta
 
 ### Relation to existing mathematics and machine learning theory
 
-Cohn and Kumar (2007) proved universal optimality on the circle, showing that the evenly spaced ring gives the global minimum of this energy. Researchers studying simplified models of transformer self-attention as interacting particles on circles and spheres (Polyanskiy, Rigollet, and Yao, 2025) studied the same exponential-cosine energy. When the interaction is attractive ($\kappa < 0$, so particles pull together), genuine local traps exist. In the repulsive case ($\kappa > 0$), global optimality was known. Before the June 2026 cut-off, absence of local minima and almost-everywhere convergence remained open.
+Cohn and Kumar (2007) proved universal optimality on the circle, showing that the evenly spaced ring gives the global minimum of this energy. Researchers studying simplified models of transformer self-attention as interacting particles on circles and spheres (Polyanskiy, Rigollet, and Yao, 2025) studied the same exponential-cosine energy. When the interaction is attractive ($\kappa < 0$, so particles pull together), genuine local traps exist. In the repulsive case ($\kappa > 0$), global optimality was known. Absence of local minima and almost-everywhere convergence remained open in the literature we checked.
 
 ### A machine-checked theorem (Part b)
 

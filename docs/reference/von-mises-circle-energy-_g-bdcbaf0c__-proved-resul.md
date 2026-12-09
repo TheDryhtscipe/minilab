@@ -5,7 +5,7 @@ title: 'Von Mises circle energy (g-bdcbaf0c): proved results, verification, and 
 type: reference
 scope: public
 created_at: '2026-12-09T17:07:36.543806Z'
-updated_at: '2026-12-09T20:08:50.934689Z'
+updated_at: '2026-12-09T20:46:02.565746Z'
 summary: 'Consolidated reference for the von Mises circle energy conjecture (g-bdcbaf0c):
   proved results in Lean 4, hand proofs, and Arb certificates, reproduction commands,
   closed leads, and the open problem for n >= 7.'
@@ -169,7 +169,7 @@ uv run python scripts/prove_or_kill/von_mises_p2_n6_small_kappa_certificate.py -
 
 ## Literature context
 
-Literature searches used the benchmark date cap `2026-06-30`.
+The automated `bench-plain-1` filter used a `2026-06-30` date cap. An uncapped check of arXiv and MathOverflow on 9 December 2026 also found no prior proof of Parts (a), (b) strictness, or (c).
 
 - **Global optimality:** H. Cohn and A. Kumar ("Universally optimal distribution of points on spheres", *J. Amer. Math. Soc.* 20 (2007)) prove universal optimality of the regular $n$-gon on $S^1$. Because $\exp(\kappa \cos t) = e^\kappa \exp(-\kappa d^2/2)$ is completely monotone in squared chordal distance $d^2$, the regular $n$-gon globally minimises $E$. That implies $S_r - S_0 \ge 0$, not strictness or absence of spurious local minima.
 - **Mean-field synchronization:** Y. Polyanskiy, P. Rigollet, and Y. Yao ("Synchronization of mean-field models on the circle", arXiv:2507.22857, 2025) apply Cohn and Kumar to the repulsive case. Their remark on spurious local extrema with positive-volume basins concerns the attractive sign ($\kappa < 0$).
