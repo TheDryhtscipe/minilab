@@ -57,7 +57,9 @@ Default families in `src/minilab/run.py`:
 | `codex` | `gpt-6.2-astra` | Checker, second encoder | `codex exec` |
 | `local` | `qwen3.5:4b` | Triviality screen | Ollama HTTP API |
 
-Gemini is retired (`minilab-fb5ed0`) and refused on new runs because headless Antigravity CLI calls from another harness risk account bans. Saved manifests and records that name Gemini still load.
+In the automated CLI harness (`minilab run` and `minilab resume`), Gemini is retired (`minilab-fb5ed0`) and refused for automated model calls. Launching headless Antigravity CLI calls from another harness risks account bans. Saved manifests and records that name Gemini still load.
+
+Outside the automated pipeline, interactive Antigravity sessions use Gemini Carbon and Gemini Neon directly for postulation, follow-up proof work, and cross-family refereeing. No other harness ever launches those sessions.
 
 ## Requirements
 
