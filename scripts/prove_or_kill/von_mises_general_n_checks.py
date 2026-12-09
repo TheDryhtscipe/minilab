@@ -158,25 +158,56 @@ def verify_analytic_tail_constants() -> bool:
     """Verify the closed-form Arb constants supporting the all-n >= 3 tail argument."""
     use_precision()
     pi = arb.pi()
-    e4 = arb(4).exp()
-    two_m23 = arb(2) ** (-arb(2) / 3)
-    two_m4 = arb(2) ** (-4)
-    # March envelope constant and force constant for n >= 4 (combined with n = 3 check).
-    c1 = 6 * pi * 4 / e4 * two_m23 * two_m4
-    c2 = 2 * 64 / e4 * two_m23 * two_m4
-    # Split-clump uniform lower bound: 2 * sin(pi/3)/(pi/3) * e^(-1/2) > 1 > 3/4.
+    e1 = arb(1).exp()
+    two_pi_neg_cos_diff_n4 = (pi / 4).cos() - (pi / 2).cos()
+    cos_gap_n4 = 1 - (pi / 4).cos()
+    # Geometry bounds at n = 4 (monotonically stronger for n >= 4):
+    # cos(pi/n) - cos(2*pi/n) >= 11/n^2 and 1 - cos(pi/n) >= 4/n^2.
+    geom_ok = bool(16 * two_pi_neg_cos_diff_n4 > 11) and bool(16 * cos_gap_n4 > 4)
+
+    # All-n >= 4 shifted-march envelope:
+    # 2^(1 - 11/6) * exp(-11) * 2^(-2(n-1)/3) <= 2^(-5/6) * exp(-11) * 2^(-2) < 1.
+    march_env_n4 = (arb(2) ** (-arb(5) / 6)) * (-arb(11)).exp() * (arb(2) ** (-2))
+
+    # All-n >= 4 clump-diameter ratio envelope (diam / (2*kappa)^(-1/2) < 1):
+    # (pi^2 / 2) * sqrt(2 / e) * 2 * exp(-3) * 2^(-1/2) * 2^(-2) < 1.
+    diam_env_n4 = (
+        (pi * pi / 2)
+        * (2 / e1).sqrt()
+        * 2
+        * (-arb(3)).exp()
+        * (arb(2) ** (-arb(1) / 2))
+        * (arb(2) ** (-2))
+    )
+
+    # All-n >= 4 span-shift factor envelope (kappa * delta < 0.3, delta <= 0.06):
+    # max(sin t / sin(t + delta)) <= 1 / cos(0.06) and exp(0.26) / cos(0.06) < 2.
+    shift_delta_max = (pi * pi / 2) * 16 * (2 / e1) * (-arb(3)).exp() * (arb(2) ** (-arb(7) / 2))
+    shift_env_n4 = shift_delta_max.exp() / arb("0.06").cos()
+
+    # All-n >= 4 force ratio envelope (n - 2)(kappa + 1) exp(-kappa(1 - cos(pi/n))) < 3/4:
+    # For kappa >= kappa_high(4) > 28.9, (kappa + 1)/kappa <= 1.05; n^3/(n/2)^(7(n-1)/6) peaks n=4.
+    force_env_n4 = (
+        arb("1.05")
+        * (2 / e1)
+        * 64
+        / (arb(2) ** (arb(7) / 2))
+        * (-arb("3.5")).exp()
+        * (arb(2) ** (-arb(7) / 12))
+    )
+
+    # Split-clump uniform lower bound: 2 * sin(pi/3)/(pi/3) * exp(-1/2) > 1 > 3/4.
     sin_pi3 = (pi / 3).sin()
     split_lb = 2 * (sin_pi3 / (pi / 3)) * (-arb(1) / 2).exp()
-    # Exact geometric bounds: cos(pi/n) - cos(2*pi/n) >= 6/n^2 and 1 - cos(pi/n) >= 4/n^2 (n >= 4).
-    # Check at n = 4 (tightest case for chord ratio 1 - cos t vs 2*t^2/pi^2).
-    cos_diff_n4 = (pi / 4).cos() - (pi / 2).cos()
-    cos_gap_n4 = 1 - (pi / 4).cos()
+
     return (
-        bool(c1 < 1)
-        and bool(c2 < arb(3) / 4)
+        geom_ok
+        and bool(march_env_n4 < 1)
+        and bool(diam_env_n4 < 1)
+        and bool(shift_delta_max < arb("0.3"))
+        and bool(shift_env_n4 < 2)
+        and bool(force_env_n4 < arb(3) / 4)
         and bool(split_lb > 1)
-        and bool(cos_diff_n4 > arb(6) / 16)
-        and bool(cos_gap_n4 > arb(4) / 16)
     )
 
 
