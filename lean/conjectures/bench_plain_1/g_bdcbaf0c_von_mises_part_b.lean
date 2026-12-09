@@ -1,10 +1,13 @@
 import Mathlib
+import conjectures.bench_plain_1.g_bdcbaf0c_von_mises_defs
 
 /-!
 Part (b) of the von Mises circle conjecture (bead minilab-55285a, child minilab-6b6d72):
 unconditional proof for all `0 < kappa`, `2 ≤ n`, and `1 ≤ r ≤ n - 1`.
 
-`besselI` and `modeSum` are copied verbatim from `g_bdcbaf0c_von_mises_circle.lean`.
+`besselI` and `modeSum` are imported from
+`conjectures.bench_plain_1.g_bdcbaf0c_von_mises_defs` (shared with
+`g_bdcbaf0c_von_mises_circle.lean`).
 
 Proof outline. Let `k t = exp (κ cos t)` and `g = -k''`.
 1. Regime A (`cos (2π/n) < κ sin² (2π/n)`, covering `n ≤ 4` and `κ > n² / 32`):
@@ -21,13 +24,6 @@ Proof outline. Let `k t = exp (κ cos t)` and `g = -k''`.
 -/
 
 namespace Minilab.Conjectures.VonMisesCircle
-
-noncomputable def besselI (m : ℤ) (kappa : ℝ) : ℝ :=
-  (1 / (2 * Real.pi)) *
-    ∫ t in (0 : ℝ)..(2 * Real.pi), Real.exp (kappa * Real.cos t) * Real.cos ((m : ℝ) * t)
-
-noncomputable def modeSum (n : ℕ) (kappa : ℝ) (r : ℕ) : ℝ :=
-  ∑' m : ℤ, if m % (n : ℤ) = (r : ℤ) % (n : ℤ) then (m : ℝ) ^ 2 * besselI m kappa else 0
 
 open Real
 
