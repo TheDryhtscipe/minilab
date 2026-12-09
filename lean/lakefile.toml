@@ -9,3 +9,6 @@ rev = "31ce06eaadf4a200c0e1407c5f10953cf606b8f8"
 
 [[lean_lib]]
 name = "Minilab"
+
+[[lean_lib]]
+name = "conjectures"
