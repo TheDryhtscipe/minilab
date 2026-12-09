@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -35,8 +36,19 @@ from pydantic import (
 # runs can never be equal, and the store finds a record's file from its ID
 # alone. Run IDs and local names cannot hold the "." separator.
 _NAME = r"[a-z0-9][a-z0-9_-]{0,63}"
-RunId = Annotated[str, StringConstraints(pattern=rf"^{_NAME}$")]
-RecordId = Annotated[str, StringConstraints(pattern=rf"^{_NAME}\.{_NAME}$")]
+RESERVED_RUN_IDS: frozenset[str] = frozenset({"probes"})
+
+
+def _not_reserved_run(value: str) -> str:
+    if value.split(".", 1)[0] in RESERVED_RUN_IDS:
+        raise ValueError(f"reserved run directory name: {value!r}")
+    return value
+
+
+RunId = Annotated[str, StringConstraints(pattern=rf"^{_NAME}$"), AfterValidator(_not_reserved_run)]
+RecordId = Annotated[
+    str, StringConstraints(pattern=rf"^{_NAME}\.{_NAME}$"), AfterValidator(_not_reserved_run)
+]
 _RECORD_ID: TypeAdapter[str] = TypeAdapter(RecordId)
 _RUN_ID: TypeAdapter[str] = TypeAdapter(RunId)
 

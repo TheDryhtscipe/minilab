@@ -2,6 +2,8 @@
 name = "minilab"
 version = "0.1.0"
 description = "A filter-first search loop for cross-domain ML mathematics"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.13"
 dependencies = [
     "pydantic>=2",
@@ -25,14 +27,14 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/minilab"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts/signed_variance/gen.py"]
 extraPaths = ["src", "scripts"]
 typeCheckingMode = "strict"
 pythonVersion = "3.13"
