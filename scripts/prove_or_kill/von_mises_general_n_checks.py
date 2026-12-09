@@ -36,13 +36,32 @@ def use_precision() -> None:
 
 
 def kappa_high(n: int) -> arb:
-    """Closed-form Clump-Marching threshold kappa_high(n) for n >= 3."""
+    """Closed-form Clump-Marching threshold kappa_high(n) for n >= 3 (doc-j7t)."""
     if n < 3:
         raise ValueError(f"Expected n >= 3, got {n}")
     use_precision()
     n_arb = arb(n)
     half_n = n_arb / 2
     return (n_arb * n_arb / 6) * (arb(2).log() + 2 * (n - 1) * half_n.log()) + n_arb * n_arb
+
+
+def kappa_high_sharp(n: int) -> arb:
+    """Sharpened bidirectional Clump-Marching threshold for n >= 3.
+
+    Uses |C_{j+1}| cancellation (factor n - 1 instead of n^2/4), bidirectional
+    marching from a maximal gap (at most floor(n/2) steps instead of n - 1),
+    and span-shift factor 3/2 (instead of 2):
+        kappa_high_sharp(n) = (n^2 / 11) * (ln 2 + floor(n/2) * ln(3(n - 1)/2)) + (3/4) * n^2.
+    """
+    if n < 3:
+        raise ValueError(f"Expected n >= 3, got {n}")
+    use_precision()
+    n_arb = arb(n)
+    half_steps = n // 2
+    step_factor = (arb(3) / 2) * (n - 1)
+    return (n_arb * n_arb / 11) * (
+        arb(2).log() + half_steps * step_factor.log()
+    ) + (arb(3) / 4) * n_arb * n_arb
 
 
 def _psi_scaled(t: arb, kappa: arb) -> arb:
@@ -85,6 +104,7 @@ class ClumpMarchingRow:
     t0_lt_pi_over_n: bool
     march_ratio_lt_one: bool
     march_ratio_float: float
+    shifted_march_ratio_float: float
     clump_diam_lt_t0: bool
     clump_diam_ratio_float: float
     clump_force_lt_three_quarters: bool
@@ -147,6 +167,7 @@ def check_clump_marching_at(n: int, kappa: arb) -> ClumpMarchingRow:
         t0_lt_pi_over_n=t0_lt,
         march_ratio_lt_one=march_ok,
         march_ratio_float=float(march_ratio),
+        shifted_march_ratio_float=float(shifted_march_ratio),
         clump_diam_lt_t0=diam_ok,
         clump_diam_ratio_float=float(diam / t0),
         clump_force_lt_three_quarters=force_ok,
@@ -159,6 +180,35 @@ def verify_analytic_tail_constants() -> bool:
     use_precision()
     pi = arb.pi()
     e1 = arb(1).exp()
+
+    # Analytic n = 3 bounds for every kappa >= kappa_high(3) (closing doc-j7t Section 6 Gap 1).
+    # Put x = kappa / 9 >= x_3 = kappa_high(3) / 9 > 1.385. Since 1 - cos(pi/3) = 1/2 and
+    # cos(epsilon) - cos(pi/3) > 1/2 - 1/(2*kappa) >= 4/9 for kappa >= 9, we have
+    # epsilon <= (pi/2) * sin(pi/3) * exp(-4*x) < (pi^2 / 6) * exp(-4*x).
+    # Every bound below decreases strictly in x >= x_3 > 1/4 (and kappa > 1).
+    k3 = kappa_high(3)
+    x3 = k3 / 9
+    diam_env_n3 = (pi * pi / 3) * (18 * x3).sqrt() * (-4 * x3).exp()
+    kappa_delta_n3 = (3 * pi * pi / 2) * x3 * (-4 * x3).exp()
+    delta_n3 = (pi * pi / 6) * (-4 * x3).exp()
+    # sin(t)/sin(t + delta) increases on (0, pi - delta), so its maximum on [pi/3, 2pi/3] is
+    # at t = 2pi/3. 1/cos(delta) is not an upper bound there, since 2pi/3 > pi/2.
+    shift_env_n3 = kappa_delta_n3.exp() * (
+        (2 * pi / 3).sin() / (2 * pi / 3 + delta_n3).sin()
+    )
+    march_env_n3 = (arb(81) / 4) * (-k3).exp()
+    force_env_n3 = (k3 + 1) * (-k3 / 2).exp()
+    n3_ok = (
+        bool(x3 > 1)
+        and bool(2 * pi / 3 + delta_n3 < pi)
+        and bool(diam_env_n3 < 1)
+        and bool(kappa_delta_n3 < arb("0.3"))
+        and bool(delta_n3 < arb("0.06"))
+        and bool(shift_env_n3 < 2)
+        and bool(march_env_n3 < 1)
+        and bool(force_env_n3 < arb(3) / 4)
+    )
+
     two_pi_neg_cos_diff_n4 = (pi / 4).cos() - (pi / 2).cos()
     cos_gap_n4 = 1 - (pi / 4).cos()
     # Geometry bounds at n = 4 (monotonically stronger for n >= 4):
@@ -201,7 +251,8 @@ def verify_analytic_tail_constants() -> bool:
     split_lb = 2 * (sin_pi3 / (pi / 3)) * (-arb(1) / 2).exp()
 
     return (
-        geom_ok
+        n3_ok
+        and geom_ok
         and bool(march_env_n4 < 1)
         and bool(diam_env_n4 < 1)
         and bool(shift_delta_max < arb("0.3"))
@@ -215,6 +266,158 @@ def verify_clump_marching_bounds(n_max: int = 60) -> ClumpMarchingReport:
     """Verify the Clump-Marching bounds for all n = 3..n_max plus analytic constants."""
     rows = tuple(check_clump_marching_at(n, kappa_high(n)) for n in range(3, n_max + 1))
     return ClumpMarchingReport(rows=rows, analytic_tail_ok=verify_analytic_tail_constants())
+
+
+def check_clump_marching_sharp_at(n: int, kappa: arb) -> ClumpMarchingRow:
+    """Verify all four sharpened bidirectional Clump-Marching inequalities in 300-bit Arb."""
+    use_precision()
+    pi = arb.pi()
+    pin = pi / n
+    two_pin = 2 * pi / n
+    t0 = _t0_arb(kappa)
+    t0_lt = bool(t0 < pin)
+
+    psi_pin = _psi_scaled(pin, kappa)
+    psi_2pin = _psi_scaled(two_pin, kappa)
+    half_steps = n // 2
+    base_unshifted = arb(n - 1)
+    march_ratio = (base_unshifted**half_steps) * (psi_2pin / psi_pin)
+
+    eps_hi = _find_epsilon_upper(kappa, t0, psi_pin)
+    eps_cert = bool(eps_hi < t0) and bool(_psi_scaled(eps_hi, kappa) > psi_pin)
+    diam = (n - 1) * eps_hi
+    diam_ok = eps_cert and bool(diam < t0)
+    delta_hi = (n - 2) * eps_hi
+    shift_factor = (two_pin.sin() / (two_pin + delta_hi).sin()) * (kappa * delta_hi).exp()
+    shifted_march_ratio = (((arb(3) / 2) * (n - 1)) ** half_steps) * (psi_2pin / psi_pin)
+    march_ok = (
+        bool(two_pin + delta_hi < pi)
+        and bool(march_ratio < 1)
+        and bool(shift_factor < arb(3) / 2)
+        and bool(shifted_march_ratio < 1)
+    )
+
+    max_k2_scaled = (kappa + 1) * (-kappa * (1 - pin.cos())).exp()
+    clump_force = (n - 2) * max_k2_scaled
+    force_ok = bool(clump_force < arb(3) / 4)
+
+    return ClumpMarchingRow(
+        n=n,
+        kappa_float=float(kappa),
+        t0_lt_pi_over_n=t0_lt,
+        march_ratio_lt_one=march_ok,
+        march_ratio_float=float(march_ratio),
+        shifted_march_ratio_float=float(shifted_march_ratio),
+        clump_diam_lt_t0=diam_ok,
+        clump_diam_ratio_float=float(diam / t0),
+        clump_force_lt_three_quarters=force_ok,
+        clump_force_float=float(clump_force),
+    )
+
+
+def verify_analytic_tail_constants_sharp() -> bool:
+    """Verify all-n >= 3 analytic tail and kappa-monotonicity bounds for kappa_high_sharp(n)."""
+    use_precision()
+    pi = arb.pi()
+    e1 = arb(1).exp()
+
+    # 1. Geometry bounds for n >= 4:
+    # cos(pi/n) - cos(2*pi/n) >= 11/n^2 and 1 - cos(pi/n) >= 4.68/n^2 > 4.5/n^2.
+    geom_ok = bool(16 * ((pi / 4).cos() - (pi / 2).cos()) > 11) and bool(
+        16 * (1 - (pi / 4).cos()) > arb("4.68")
+    )
+
+    # 2. All-n >= 4 shifted march ratio:
+    # <= 2 * ((3/2)(n-1))^floor(n/2) * exp(-11*kappa/n^2) <= exp(-33/4) < 1.
+    march_env_n4 = (-arb(33) / 4).exp()
+
+    # 3. n = 3 analytic bounds for every kappa >= kappa_high_sharp(3) (decreasing in kappa).
+    k3 = kappa_high_sharp(3)
+    x3 = k3 / 9
+    exp_n3 = (-arb(63) / 16 * x3).exp()
+    diam_n3 = (3 * pi * arb(6).sqrt() / 2) * x3.sqrt() * exp_n3
+    kdelta_n3 = (9 * pi * arb(3).sqrt() / 4) * x3 * exp_n3
+    delta_n3 = (pi * arb(3).sqrt() / 4) * exp_n3
+    shift_n3 = ((2 * pi / 3).sin() / (2 * pi / 3 + delta_n3).sin()) * kdelta_n3.exp()
+    march_n3 = 3 * (-k3).exp()
+    fext_n3 = (k3 + 1) * (-k3 / 2).exp()
+    n3_ok = (
+        bool(k3 > 8)
+        and bool(2 * pi / 3 + delta_n3 < pi)
+        and bool(diam_n3 < 1)
+        and bool(shift_n3 < arb(3) / 2)
+        and bool(march_n3 < 1)
+        and bool(fext_n3 < arb(3) / 4)
+    )
+
+    # 4. n = 4..17 analytic bounds for every kappa >= kappa_high_sharp(n).
+    # For each fixed n, eps <= (pi/(2*sqrt(2))) * exp(1/2) * sin(pi/n) * exp(-kappa * c_n),
+    # and every bound decreases strictly for all kappa > 1/c_n (certified via kn * c_n > 1).
+    n4_17_ok = True
+    for n in range(4, 18):
+        kn = kappa_high_sharp(n)
+        pin = pi / n
+        cn = 1 - pin.cos()
+        eps_ub = (pi / (2 * arb(2).sqrt())) * (arb(1) / 2).exp() * pin.sin() * (-kn * cn).exp()
+        diam_ub = (n - 1) * eps_ub * (2 * kn).sqrt()
+        delta_ub = (n - 2) * eps_ub
+        sh_ub = ((2 * pin).sin() / (2 * pin + delta_ub).sin()) * (kn * delta_ub).exp()
+        fext_ub = (n - 2) * (kn + 1) * (-kn * cn).exp()
+        if not (
+            bool(kn * cn > 1)
+            and bool(2 * pin + delta_ub < pi)
+            and bool(diam_ub < 1)
+            and bool(sh_ub < arb(3) / 2)
+            and bool(fext_ub < arb(3) / 4)
+        ):
+            n4_17_ok = False
+            break
+
+    # 5. All-n >= 18 analytic tail (floor(n/2) >= 9, (3/2)(n-1) >= n, x >= 3/4 + (9/11) ln n):
+    # Every exponent of n is strictly negative (1 - 63/22 < 0, 2 - 63/22 < 0, 3 - 36/11 < 0).
+    diam_18 = (
+        (pi * pi / 2)
+        * (2 / e1).sqrt()
+        * (-arb(21) / 8).exp()
+        * (arb(18) ** (arb(1) - arb(63) / 22))
+    )
+    kdelta_18 = (
+        (pi * pi / 2) * (2 / e1) * (-arb(21) / 8).exp() * (arb(18) ** (arb(2) - arb(63) / 22))
+    )
+    delta_18 = (pi * pi / 2) * (-arb(3)).exp() * (arb(18) ** (-arb(36) / 11))
+    shift_18 = kdelta_18.exp() / delta_18.cos()
+    fext_18 = (
+        arb("1.01") * (2 / e1) * (-arb(3)).exp() * (arb(18) ** (arb(3) - arb(36) / 11))
+    )
+    n18_ok = (
+        bool(kappa_high_sharp(18) > 100)
+        and bool(diam_18 < 1)
+        and bool(delta_18 < arb("0.01"))
+        and bool(shift_18 < arb(3) / 2)
+        and bool(fext_18 < arb(3) / 4)
+    )
+
+    sin_pi3 = (pi / 3).sin()
+    split_lb = 2 * (sin_pi3 / (pi / 3)) * (-arb(1) / 2).exp()
+
+    return (
+        geom_ok
+        and bool(march_env_n4 < 1)
+        and n3_ok
+        and n4_17_ok
+        and n18_ok
+        and bool(split_lb > 1)
+    )
+
+
+def verify_clump_marching_sharp_bounds(n_max: int = 60) -> ClumpMarchingReport:
+    """Verify the sharpened Clump-Marching bounds for all n = 3..n_max plus all-n analytic tail."""
+    rows = tuple(
+        check_clump_marching_sharp_at(n, kappa_high_sharp(n)) for n in range(3, n_max + 1)
+    )
+    return ClumpMarchingReport(
+        rows=rows, analytic_tail_ok=verify_analytic_tail_constants_sharp()
+    )
 
 
 def _wrap_2pi(val: arb) -> arb:
@@ -682,12 +885,25 @@ def main() -> None:
 
     cm = verify_clump_marching_bounds(n_max=args.n_max)
     max_march = max(r.march_ratio_float for r in cm.rows)
+    max_shifted_march = max(r.shifted_march_ratio_float for r in cm.rows)
     max_diam = max(r.clump_diam_ratio_float for r in cm.rows)
     max_force = max(r.clump_force_float for r in cm.rows)
     print(
         f"Clump-Marching n=3..{args.n_max}: all_passed={cm.all_passed}, "
         f"analytic_tail={cm.analytic_tail_ok}, "
-        f"max_march={max_march:.3e}, max_diam/t0={max_diam:.4f}, max_force={max_force:.4f}"
+        f"max_march={max_march:.3e}, max_shifted_march={max_shifted_march:.3e}, "
+        f"max_diam/t0={max_diam:.4f}, max_force={max_force:.4f}"
+    )
+
+    cm_sharp = verify_clump_marching_sharp_bounds(n_max=args.n_max)
+    max_s_march = max(r.shifted_march_ratio_float for r in cm_sharp.rows)
+    max_s_diam = max(r.clump_diam_ratio_float for r in cm_sharp.rows)
+    max_s_force = max(r.clump_force_float for r in cm_sharp.rows)
+    print(
+        f"Clump-Marching (sharp) n=3..{args.n_max}: all_passed={cm_sharp.all_passed}, "
+        f"analytic_tail={cm_sharp.analytic_tail_ok}, "
+        f"max_shifted_march={max_s_march:.3e}, max_diam/t0={max_s_diam:.4f}, "
+        f"max_force={max_s_force:.4f}"
     )
 
     gap = run_small_kappa_gap_search(random_trials_per_pair=args.trials)

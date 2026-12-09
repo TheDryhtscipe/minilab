@@ -40,6 +40,24 @@ def test_clump_marching_bounds_hold_n3_to_n60() -> None:
     assert not small_row.march_ratio_lt_one
 
 
+def test_clump_marching_sharp_bounds_hold_n3_to_n60() -> None:
+    """Sharpened bidirectional Clump-Marching bounds hold for all n >= 3 with analytic tail."""
+    report = gnc.verify_clump_marching_sharp_bounds(n_max=60)
+    assert report.all_passed
+    assert report.analytic_tail_ok
+    assert len(report.rows) == 58
+    for row in report.rows:
+        assert row.t0_lt_pi_over_n
+        assert row.march_ratio_lt_one
+        assert row.clump_diam_lt_t0
+        assert row.clump_force_lt_three_quarters
+    assert float(gnc.kappa_high_sharp(7)) < 70.0
+    assert float(gnc.kappa_high_sharp(7)) < float(gnc.kappa_high(7)) / 2.5
+    # Non-vacuous check: below threshold at n = 10 (kappa = 1.0), marching ratio fails.
+    small_row = gnc.check_clump_marching_sharp_at(10, arb(1))
+    assert not small_row.march_ratio_lt_one
+
+
 def test_equispaced_polygon_criticality_and_hessian_psd() -> None:
     """Regular n-gon has zero Arb gradient and strictly positive reduced Hessian."""
     ctx.prec = gnc.PRECISION_BITS
