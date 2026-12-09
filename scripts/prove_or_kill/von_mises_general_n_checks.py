@@ -127,12 +127,15 @@ def check_clump_marching_at(n: int, kappa: arb) -> ClumpMarchingRow:
     psi_2pin = _psi_scaled(two_pin, kappa)
     base = arb(n * n) / 4
     march_ratio = (base ** (n - 1)) * (psi_2pin / psi_pin)
-    march_ok = bool(march_ratio < 1)
 
     eps_hi = _find_epsilon_upper(kappa, t0, psi_pin)
     eps_cert = bool(eps_hi < t0) and bool(_psi_scaled(eps_hi, kappa) > psi_pin)
     diam = (n - 1) * eps_hi
     diam_ok = eps_cert and bool(diam < t0)
+    delta_hi = (n - 2) * eps_hi
+    shift_factor = (two_pin.sin() / (two_pin + delta_hi).sin()) * (kappa * delta_hi).exp()
+    shifted_march_ratio = ((arb(n * n) / 2) ** (n - 1)) * (psi_2pin / psi_pin)
+    march_ok = bool(march_ratio < 1) and bool(shift_factor < 2) and bool(shifted_march_ratio < 1)
 
     max_k2_scaled = (kappa + 1) * (-kappa * (1 - pin.cos())).exp()
     clump_force = (n - 2) * max_k2_scaled
