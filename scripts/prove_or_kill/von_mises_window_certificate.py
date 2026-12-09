@@ -37,6 +37,7 @@ eta = 0. (W_n) for kappa >= kappa_min follows from G < 0 on the domain
 Facts used (proved in the doc): S decreases on [0, pi] and S >= 0 there; cos
 decreases on [0, pi]; for each eta, b(., eta) is negative before tau0 = t0/eta
 and positive after, so p(., eta) rises on [0, tau0] and falls on [tau0, pi/eta].
+At eta = 0: b = tau^2 - 1, tau0 = 1, and the interval is [0, infinity).
 
 The proof has three parts, each checked below with Arb balls (python-flint):
 
@@ -170,7 +171,13 @@ def z_range(t_lo: arb, t_hi: arb, e_lo: arb, e_hi: arb) -> ZRange:
 
 
 def shape(zr: ZRange) -> Shape:
-    """S and cos decrease on [0, pi], so their ranges come from the end points."""
+    """S and cos decrease on [0, pi], so their ranges come from the end points.
+
+    Needs 0 <= zr.lo <= pi. If eta_lo tau_lo > pi the box has no point with eta tau <= pi,
+    and the end-point ranges would be inverted, so that case is refused.
+    """
+    if zr.lo < 0 or zr.lo > arb.pi():
+        raise ValueError("shape needs 0 <= eta_lo tau_lo <= pi")
     return Shape(
         s_lo=ZERO if zr.clamped else zr.hi.sinc(),
         s_hi=zr.lo.sinc(),
@@ -224,14 +231,20 @@ def p_lower(t_lo: arb, t_hi: arb, e_lo: arb, e_hi: arb) -> arb:
 
 def p_upper(t_lo: arb, t_hi: arb, e_lo: arb, e_hi: arb) -> arb:
     """Upper bound of p over the box, on the part with eta tau <= pi."""
-    _, b_hi_right, _, _ = b_u_range(t_hi, t_hi, e_lo, e_hi)
-    if b_hi_right < 0:  # t_hi < tau0 for every eta: p rises on [t_lo, t_hi]
-        return p_point(t_hi, e_lo, e_hi)[1]
+    if not z_range(t_hi, t_hi, e_lo, e_hi).clamped:  # eta t_hi < pi for every eta in the box
+        _, b_hi_right, _, _ = b_u_range(t_hi, t_hi, e_lo, e_hi)
+        if b_hi_right < 0:  # t_hi < tau0 for every eta: p rises on [t_lo, t_hi]
+            return p_point(t_hi, e_lo, e_hi)[1]
     b_lo_left, _, _, _ = b_u_range(t_lo, t_lo, e_lo, e_hi)
     if b_lo_left > 0:  # t_lo > tau0 for every eta: p falls from t_lo on
         return p_point(t_lo, e_lo, e_hi)[1]
     sh = shape(z_range(t_lo, t_hi, e_lo, e_hi))
     return t_hi * sh.s_hi * (-(t_lo * t_lo / 2 * sh.half_lo * sh.half_lo)).exp()
+
+
+def use_working_precision() -> None:
+    """Raise the Arb precision to PRECISION_BITS if it is lower. Any precision is sound."""
+    ctx.prec = max(ctx.prec, PRECISION_BITS)
 
 
 def to_arb(value: Fraction) -> arb:
@@ -247,8 +260,14 @@ def eta_max_for(kappa_min: Fraction) -> float:
 
 
 def top_holds(e_lo: float, e_hi: float) -> bool:
-    """b(Y_TOP, eta) > 0 for every eta in [e_lo, e_hi], so tau0(eta) < Y_TOP there."""
+    """b(Y_TOP, eta) > 0 for every eta in [e_lo, e_hi], so tau0(eta) < Y_TOP there.
+
+    The step from b > 0 to tau0 < Y_TOP is F2 at tau = Y_TOP, which needs eta Y_TOP <= pi.
+    Returns False when that is not certain.
+    """
     y = arb(Y_TOP)
+    if not arb(e_hi) * y < arb.pi():
+        return False
     b_lo, _, _, _ = b_u_range(y, y, arb(e_lo), arb(e_hi))
     if b_lo > 0:
         return True
@@ -280,8 +299,9 @@ def k2_ratio_below(bound: Fraction, kappa_min: Fraction) -> bool:
     """Prove k''(t)/|k''(0)| < bound for every t and every kappa >= kappa_min.
 
     The ratio is q(tau, eta). Boxes cover [0, X_TAIL] x [0, eta_max]; the tail bound covers
-    tau >= X_TAIL.
+    tau >= X_TAIL. This covers t in [0, pi], which is enough: k'' is even and 2 pi periodic.
     """
+    use_working_precision()
     limit = to_arb(bound)
     if not tail_q_bound() < limit:
         return False
@@ -351,6 +371,9 @@ def certify(
     Covers every kappa >= kappa_min. Returns proved=True, or a certified counterexample, or
     the box where the search stopped.
     """
+    if n < 3 or kappa_min <= 0 or theta < 0:
+        raise ValueError("certify needs n >= 3, kappa_min > 0, and theta >= 0")
+    use_working_precision()
     start = time.perf_counter()
     c = arb(n - 2) / 2
     th = to_arb(theta)
@@ -491,7 +514,7 @@ def main() -> None:
         "--theta", type=Fraction, default=Fraction(1), help="prove ratio < theta (default 1)"
     )
     args = parser.parse_args()
-    ctx.prec = PRECISION_BITS
+    use_working_precision()
 
     if args.n is not None or args.kappa_min is not None:
         if args.n is None or args.kappa_min is None:
@@ -508,6 +531,19 @@ def main() -> None:
         assert control.witness is not None, f"control (W_{n}), kappa >= {kappa_min} did not fail"
     assert not k2_ratio_below(Fraction(1, 2), Fraction(1, 3)), "control on k'' did not fail"
     print("sup k''/|k''(0)| < 1/2 for kappa >= 1/3: not proved, as expected (it is false)")
+
+    assert not top_holds(1.6, 7.0), "top_holds accepted eta Y_TOP > pi"
+    try:
+        certify(5, Fraction(1, 2), Fraction(-1))
+        raise AssertionError("certify accepted a negative theta")
+    except ValueError:
+        pass
+    try:
+        shape(z_range(arb(4.0), arb(5.0), ONE, ONE))
+        raise AssertionError("shape accepted a box with eta tau > pi throughout")
+    except ValueError:
+        pass
+    print("Guards: top_holds, certify, and shape refuse inputs outside their assumptions")
 
     print("Certificates:")
     for n, kappa_min in [(5, Fraction(69, 200)), (6, Fraction(67, 100))]:
