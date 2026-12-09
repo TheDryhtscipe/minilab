@@ -167,7 +167,7 @@ Full statements, verification details, counterexamples, Lean formalisation fixes
 - `tests/`: Automated tests and pilot validation fixtures.
 - `scripts/`: Live isolation probe (`probe_isolation.py`) and helper scripts.
 - `docs/`: Point-in-time design decisions and build plan exported from DOCA.
-- `runs/`: Per-run manifests, records, cost ledgers, and driver logs.
+- `runs/`: Local per-run manifests, records, cost ledgers, and driver logs (gitignored except dated isolation probe reports under `runs/probes/`).
 
 ## Documentation
 
@@ -179,3 +179,7 @@ The full design and build plan live in DOCA and are mirrored as point-in-time do
 - [Bench-plain-1 conjecture triage](docs/reference/bench-plain-1-conjecture-triage_-open-conjectures-.md)
 - [Von Mises circle energy (`g-bdcbaf0c`): proved results, verification, and open problem](docs/reference/von-mises-circle-energy-_g-bdcbaf0c__-proved-resul.md)
 - [Explaining the von Mises circle energy results (`g-bdcbaf0c`)](docs/context/explaining-the-von-mises-circle-energy-results-_g-.md)
+
+## Licence
+
+Minilab is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

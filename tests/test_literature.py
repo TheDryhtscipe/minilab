@@ -1,9 +1,8 @@
 """Tests for the known-result filter (build plan doc-5wh, Task 10).
 
-Every HTTP response comes from `tests/fixtures/literature/`: responses
-recorded from arXiv, the Stack Exchange API, and Loogle on 25 November 2026,
-trimmed, with user data removed. Entries named "synthetic" were added by hand
-to test the date cap. No test reaches the network.
+Every HTTP response comes from `tests/fixtures/literature/`: synthetic arXiv
+Atom and Stack Exchange JSON payloads shaped after real API replies, plus
+Loogle declaration signatures. No test reaches the network.
 """
 
 import ast
@@ -349,10 +348,10 @@ QUERIES = json.dumps(
     }
 )
 NOTHING_CLOSE = json.dumps({"matches": []})
-# A sentence from the recorded abstract of arXiv 2306.02435.
+# A sentence from the synthetic abstract of arXiv 2306.02435.
 QUOTE = (
-    "We define the complexity of a continuous-time linear system to be the minimum number of "
-    "bits required to describe its forward increments"
+    "We define the rate distortion cost of a synthetic discrete linear system to be the "
+    "minimum bit rate needed for bounded forward error"
 )
 
 
@@ -847,11 +846,11 @@ def test_edited_question_title_is_withheld_from_the_checker(
     "quote",
     [
         "From the PDF (https://arxiv.org/pdf/2306.02435v1)",
-        "Abstract: We define the complexity of a continuous-time linear system",
+        "Abstract: Synthetic test entry posted in June 2023. We define the rate distortion",
         # The title: true text, but never what the quote check reads.
-        "On the complexity of linear systems: an approach via rate distortion theory",
+        "Synthetic pre-cap paper on linear systems and rate distortion bounds",
         # In the abstract, but under 40 characters.
-        "We define the complexity",
+        "We define the rate distortion",
     ],
 )
 def test_quote_must_be_long_source_text(store: RecordStore, tmp_path: Path, quote: str) -> None:
