@@ -191,11 +191,16 @@ def verify_analytic_tail_constants() -> bool:
     diam_env_n3 = (pi * pi / 3) * (18 * x3).sqrt() * (-4 * x3).exp()
     kappa_delta_n3 = (3 * pi * pi / 2) * x3 * (-4 * x3).exp()
     delta_n3 = (pi * pi / 6) * (-4 * x3).exp()
-    shift_env_n3 = kappa_delta_n3.exp() / delta_n3.cos()
+    # sin(t)/sin(t + delta) increases on (0, pi - delta), so its maximum on [pi/3, 2pi/3] is
+    # at t = 2pi/3. 1/cos(delta) is not an upper bound there, since 2pi/3 > pi/2.
+    shift_env_n3 = kappa_delta_n3.exp() * (
+        (2 * pi / 3).sin() / (2 * pi / 3 + delta_n3).sin()
+    )
     march_env_n3 = (arb(81) / 4) * (-k3).exp()
     force_env_n3 = (k3 + 1) * (-k3 / 2).exp()
     n3_ok = (
         bool(x3 > 1)
+        and bool(2 * pi / 3 + delta_n3 < pi)
         and bool(diam_env_n3 < 1)
         and bool(kappa_delta_n3 < arb("0.3"))
         and bool(delta_n3 < arb("0.06"))

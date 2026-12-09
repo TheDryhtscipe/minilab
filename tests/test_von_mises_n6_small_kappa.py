@@ -131,3 +131,17 @@ def test_non_vacuous_hexagon_box_not_pruned() -> None:
     res = cert.certify_box((hex_box, Fraction(0), 20))
     assert not res.proved
     assert res.stuck is not None
+
+
+def test_psi2_derivative_enclosure_contains_true_value() -> None:
+    """psi2 derivative ball contains the exact psi2'(z) at z = 0.67 (remainder bound regression)."""
+    cert.use_working_precision()
+    old_prec = ctx.prec
+    try:
+        ctx.prec = 200
+        z_hi = arb("0.67")
+        exact = (z_hi * z_hi.exp() - 2 * z_hi.exp() + 2 + z_hi) / (z_hi * z_hi * z_hi)
+    finally:
+        ctx.prec = old_prec
+    got = cert.DualArb.var(arb("0.67"), 0, 1).psi2().d[0]
+    assert bool(got.overlaps(exact)), f"psi2'(0.67) enclosure {got} misses {exact}"

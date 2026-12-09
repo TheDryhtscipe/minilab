@@ -222,7 +222,8 @@ class DualArb:
             z_abs = arb(abs(z).upper())
             ez = z_abs.exp()
             rem_val = (z_abs**_PSI_ORDER) * ez / (fact * (_PSI_ORDER + 2))
-            rem_der = (z_abs ** (_PSI_ORDER - 1)) * ez / (fact * (_PSI_ORDER + 1))
+            # Tail of sum_{m>=16} m z^(m-1)/(m+2)! is at most |z|^15 e^|z| / 17!.
+            rem_der = (z_abs ** (_PSI_ORDER - 1)) * ez / fact
             val = val_sum + arb(0, rem_val.upper())
             dz = deriv_sum + arb(0, rem_der.upper())
             return DualArb(val, tuple(dz * a for a in self.d))
