@@ -5,7 +5,7 @@ title: 'Von Mises circle energy (g-bdcbaf0c): proved results, verification, and 
 type: reference
 scope: public
 created_at: '2026-12-09T17:07:36.543806Z'
-updated_at: '2026-12-09T17:07:52.879096Z'
+updated_at: '2026-12-09T20:08:50.934689Z'
 summary: 'Consolidated reference for the von Mises circle energy conjecture (g-bdcbaf0c):
   proved results in Lean 4, hand proofs, and Arb certificates, reproduction commands,
   closed leads, and the open problem for n >= 7.'
@@ -16,6 +16,7 @@ keywords:
 - g-bdcbaf0c
 - lean4
 relates_to:
+- doc-2jv
 - doc-q7v
 - doc-wug
 - doc-uvx
