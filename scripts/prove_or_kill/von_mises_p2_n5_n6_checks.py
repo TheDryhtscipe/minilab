@@ -17,6 +17,7 @@ from __future__ import annotations
 import itertools
 from collections.abc import Iterator
 
+import mpmath as mp
 import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import root
@@ -154,6 +155,30 @@ def check_not_variation_diminishing(rng: np.random.Generator) -> None:
         print(f"3 x 3 kernel minors, kappa = {kappa}: minimum over 40,000 samples = {low:.3e}")
 
 
+def check_explicit_minors() -> None:
+    """Negative minors det[k(x_i - y_j)] at x_i = 3 pi/2 + (i - c) eps, y_j = pi/2 + (j - c) eps.
+
+    Order 3 is negative for kappa > 1/2. Order 7 is already negative at kappa = 0.495,
+    so the kernel is not cyclic variation diminishing of every order at kappa = 1/2.
+    """
+    mp.mp.dps = 250
+    cases = [(3, "1", "0.5"), (3, "0.51", "0.1"), (7, "0.5", "0.05"), (7, "0.495", "0.02")]
+    for size, kappa_text, eps_text in cases:
+        kappa, eps = mp.mpf(kappa_text), mp.mpf(eps_text)
+        offsets = [i - (size - 1) // 2 for i in range(size)]
+        rows = [[mp.exp(kappa * mp.cos(mp.pi + (i - j) * eps)) for j in offsets] for i in offsets]
+        det = mp.det(mp.matrix(rows))
+        assert det < 0, (size, kappa_text)
+        print(f"{size} x {size} minor, kappa = {kappa_text}, eps = {eps_text}: {mp.nstr(det, 8)}")
+    # (W_n) fails just below kappa_eq(n) = cos(2 pi/n)/sin^2(2 pi/n), where t0 = 2 pi/n.
+    for n in (5, 6):
+        kappa_eq = float(np.cos(2 * np.pi / n) / np.sin(2 * np.pi / n) ** 2)
+        assert window_ratio(0.97 * kappa_eq, n) > 1 > window_ratio(1.03 * kappa_eq, n), n
+        print(f"(W_{n}): kappa_eq = {kappa_eq:.6f}; fails at 0.97 kappa_eq, holds at 1.03 kappa_eq")
+    # (W_7) fails for kappa >= 3: the limit sigma -> 0 at u = 4/3 gives (205/54) e^(-4/3) > 1.
+    assert 205 / 54 * np.exp(-4 / 3) > 1
+
+
 def partitions(n: int, largest: int) -> Iterator[list[int]]:
     if n == 0:
         yield []
@@ -225,6 +250,7 @@ def main() -> None:
     check_rho_bounds()
     check_window_inequality()
     check_not_variation_diminishing(rng)
+    check_explicit_minors()
     check_conjecture_c(rng)
     print("All checks passed.")
 
