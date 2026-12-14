@@ -10,6 +10,7 @@ import os
 import shutil
 import stat
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -223,6 +224,39 @@ def test_a_tool_outside_the_list_fails() -> None:
     tools = [*sorted(CODEX_ALLOWED_TOOLS), "exec_command"]
     problems = audit_codex_request(_body(tools=tools), home=HOME)
     assert problems == ["tool not allowed: functions.exec_command"]
+
+
+def test_the_tool_codex_dropped_is_no_longer_allowed() -> None:
+    # codex-cli 0.177 no longer sends `request_user_input`; the list is pinned to what it sends.
+    tools = [*sorted(CODEX_ALLOWED_TOOLS), "request_user_input"]
+    problems = audit_codex_request(_body(tools=tools), home=HOME)
+    assert problems == ["tool not allowed: functions.request_user_input"]
+
+
+def test_the_probe_records_the_model_it_probed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import probe_isolation
+
+    monkeypatch.setattr(probe_isolation, "REPO", tmp_path)
+    monkeypatch.setattr(probe_isolation, "ISOLATION", tmp_path / "isolation.json")
+    at = datetime(2026, 12, 14, 21, 0, tzinfo=UTC)
+    tool = probe_isolation.ToolResult.model_validate(
+        {
+            "family": "codex",
+            "model": "gpt-test",
+            "at": at,
+            "version": "codex-cli 9",
+            "passed": True,
+            "status": "isolated",
+            "attempts": {},
+        }
+    )
+    out = probe_isolation.write(probe_isolation.ProbeReport(at=at, tools=[tool]))
+    table = json.loads((tmp_path / "isolation.json").read_text())
+    assert table["codex"]["model"] == "gpt-test"
+    assert json.loads(out.read_text())["tools"][0]["model"] == "gpt-test"
 
 
 def test_a_nested_tool_outside_the_list_fails() -> None:

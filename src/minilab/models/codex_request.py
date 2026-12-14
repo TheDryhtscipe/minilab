@@ -8,12 +8,17 @@ no user rules (`AGENTS.md`), no skill catalog, no multi-agent prompts, no path
 under the user's home, and no tool outside a fixed list.
 
 The list is pinned on purpose (user decision 2026-11-28, bead minilab-811a75).
-codex-cli 0.172 gives the model a code-mode `exec` tool, a JavaScript isolate
-with no file system or network, and `request_user_input` tools that get no
-answer in `codex exec`. The model catalog sets these, not a feature flag. They
-cannot bring outside information into a call, so they are allowed. Any other
-tool the request lists, and any change in the request's shape, fails the audit.
-A nested tool that the exec description does not list is out of its sight.
+codex-cli 0.177 gives the model a code-mode `exec` tool, a JavaScript isolate
+with no file system or network, and tools that ask or tell the user something
+and get no answer in `codex exec`. The model catalog sets these, not a feature
+flag. They cannot bring outside information into a call, so they are allowed.
+Any other tool the request lists, and any change in the request's shape, fails
+the audit. A nested tool that the exec description does not list is out of its
+sight.
+
+codex-cli 0.172 also sent `request_user_input`. 0.177 does not, so the list no
+longer allows it (bead minilab-4e1866). Check the list again after every
+update of the Codex CLI: `scripts/probe_isolation.py --family codex`.
 """
 
 import re
@@ -22,10 +27,9 @@ from pathlib import Path
 from pydantic import JsonValue
 
 CODEX_ALLOWED_TOOLS: frozenset[str] = frozenset(
-    {"exec", "wait", "request_user_input", "request_user_input_async",
-     "send_message_to_user_async"}
+    {"exec", "wait", "request_user_input_async", "send_message_to_user_async"}
 )
-"""Tools the model may see, all in the `functions` namespace (codex-cli 0.172)."""
+"""Tools the model may see, all in the `functions` namespace (codex-cli 0.177)."""
 
 CODEX_ALLOWED_NESTED_TOOLS: frozenset[str] = frozenset(
     {"apply_patch", "list_mcp_resource_templates", "list_mcp_resources",
