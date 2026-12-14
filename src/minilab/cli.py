@@ -24,12 +24,14 @@ from minilab.grade import (
     DEFAULT_TIMEOUT_S,
     GradeBudgetExceeded,
     GradeBusy,
+    GraderNotIsolated,
     GradingIncomplete,
     PackageExists,
     UnsealedOutput,
     apply_rule,
     batches,
     build_package,
+    check_isolated,
     check_sealed_dir,
     format_proposals,
     load_complete,
@@ -458,12 +460,14 @@ def grade_propose(
     """Have a model propose matches for each batch not yet stored. Prints counts only."""
     try:
         check_sealed_dir(out, _root(root))
+        check_isolated(family)
         backend = backends_for({family: model or DEFAULT_MODELS[family]})[family]
         results = propose(out, backend, token_cap=budget_tokens, timeout_s=timeout_s)
     except (
         UnsealedOutput,
         FamilyRetired,
         NoChecker,
+        GraderNotIsolated,
         GradeBusy,
         GradeBudgetExceeded,
         ModelUnavailable,

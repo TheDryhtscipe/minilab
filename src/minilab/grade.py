@@ -22,7 +22,8 @@ private (mode 600).
 (`pick_checker`). It runs one batch per domain pair (that pair's hidden
 results against that pair's items), then one batch over everything, which
 also finds a match across pairs. One process at a time may propose in a
-directory (`GradeBusy`). Each call runs isolated
+directory (`GradeBusy`). `check_isolated` refuses a grader whose family did
+not pass the isolation probe; the `grade propose` command calls it first. Each call runs isolated
 (`isolated_run`), is logged in `calls.jsonl`, and counts towards one token
 cap for the whole grading; a call is refused if its prompt and output
 reservation could pass the cap. Grading has no run manifest and no pair
@@ -57,7 +58,7 @@ import random
 import re
 import tempfile
 import time
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from fractions import Fraction
@@ -83,6 +84,7 @@ from minilab.models.backends import (
     ModelUnavailable,
     estimate_tokens,
 )
+from minilab.pipeline import load_isolation
 from minilab.queue import QueueKind, queue_items
 from minilab.records import Family, Record, RecordId, RecordStore, RunId, run_of
 from minilab.scheduler import Pair, canonical_pair
@@ -123,6 +125,10 @@ class GradeBudgetExceeded(Exception):
 
 class GradeBusy(Exception):
     """Another process is proposing matches in this directory."""
+
+
+class GraderNotIsolated(Exception):
+    """The grader's family did not pass the isolation probe."""
 
 
 class GradingIncomplete(Exception):
@@ -745,6 +751,26 @@ def propose(
             token_cap=token_cap,
             reserve_output_tokens=reserve_output_tokens,
             timeout_s=timeout_s,
+        )
+
+
+def check_isolated(
+    family: Family, isolation: Mapping[str, Mapping[str, JsonValue]] | None = None
+) -> None:
+    """Raise `GraderNotIsolated` unless `family` passed the isolation probe.
+
+    The same test as a benchmark run's families (`pipeline.check_benchmark`):
+    `isolation.json` gives the family the status `isolated` and `benchmark`
+    true. A grader that could read files or the web could look the hidden
+    results up.
+    """
+    table = load_isolation() if isolation is None else isolation
+    entry = table.get(family.value)
+    if entry is None or entry.get("status") != "isolated" or entry.get("benchmark") is not True:
+        status = None if entry is None else entry.get("status")
+        raise GraderNotIsolated(
+            f"{family.value} did not pass the isolation probe (status {status!r}), "
+            "so it may not grade"
         )
 
 

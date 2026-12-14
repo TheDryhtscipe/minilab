@@ -27,6 +27,7 @@ from minilab.grade import (
     Confirmation,
     GradeBudgetExceeded,
     GradeBusy,
+    GraderNotIsolated,
     GradingIncomplete,
     HiddenSet,
     PackageExists,
@@ -37,6 +38,7 @@ from minilab.grade import (
     apply_rule,
     batches,
     build_package,
+    check_isolated,
     check_sealed_dir,
     format_proposals,
     grading_prompt,
@@ -984,3 +986,49 @@ def test_cli_show_prints_the_proposals_blind(
     assert result.exit_code == 0, result.output
     assert "No match was proposed" in result.output
     assert RUN_P not in result.output and RUN_S not in result.output
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        {},
+        {"codex": {"status": "normal runs only", "benchmark": False}},
+        {"codex": {"status": "isolated", "benchmark": False}},
+        {"codex": {"status": "leaked", "benchmark": True}},
+    ],
+)
+def test_a_grader_whose_family_did_not_pass_the_isolation_probe_is_refused(
+    table: dict[str, dict[str, JsonValue]],
+) -> None:
+    with pytest.raises(GraderNotIsolated, match="codex"):
+        check_isolated(Family.codex, table)
+
+
+def test_a_grader_whose_family_passed_the_isolation_probe_is_accepted() -> None:
+    check_isolated(Family.codex, {"codex": {"status": "isolated", "benchmark": True}})
+
+
+def test_cli_propose_checks_the_isolation_probe_before_any_call(
+    store: RecordStore,
+    built: tuple[BlindPackage, BlindKey],
+    sealed: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write_package(sealed, *built)
+    def no_probe() -> dict[str, dict[str, JsonValue]]:
+        return {}
+
+    monkeypatch.setattr("minilab.grade.load_isolation", no_probe)
+    # Family local can never grade, so no model runs even if the probe check were missing.
+    result = CliRunner().invoke(
+        app,
+        [
+            "grade", "propose",
+            "--out", str(sealed),
+            "--budget-tokens", "100000",
+            "--family", "local",
+            "--root", str(store.root),
+        ],
+    )
+    assert result.exit_code == 2
+    assert "did not pass the isolation probe" in result.output
