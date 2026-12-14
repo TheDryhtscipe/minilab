@@ -2,9 +2,12 @@
 
 `run` starts a run and `resume` continues one (both through
 `minilab.pipeline.drive`); `report` prints a run's cost report; `queue` and
-`review` show the human queue and store verdicts. Every command takes
-`--root`, the directory that holds `runs/` and `state/` (by default the
-current directory).
+`review` show the human queue and store verdicts. `grade package`, `grade
+propose`, `grade show`, and `grade tally` grade the benchmark
+(`minilab.grade`); they write only to a sealed directory outside every
+repository. Every command that reads
+runs takes `--root`, the directory that holds `runs/` and `state/` (by default
+the current directory).
 """
 
 import json
@@ -16,8 +19,33 @@ from typing import Annotated, Literal
 import typer
 from pydantic import JsonValue
 
+from minilab.grade import (
+    CONFIRMATIONS,
+    DEFAULT_TIMEOUT_S,
+    GradeBudgetExceeded,
+    GradeBusy,
+    GradingIncomplete,
+    PackageExists,
+    UnsealedOutput,
+    apply_rule,
+    batches,
+    build_package,
+    check_sealed_dir,
+    format_proposals,
+    load_complete,
+    load_hidden,
+    load_key,
+    load_package,
+    propose,
+    record_tally,
+    spent_tokens,
+    tally,
+    write_package,
+)
 from minilab.ledger import CostReport, Ledger, cost_report
 from minilab.memory import McpTransport, MemoryClient
+from minilab.models.adapter import FamilyRetired, NoChecker, backends_for
+from minilab.models.backends import ModelUnavailable
 from minilab.pipeline import (
     BenchmarkRefused,
     DriverSettings,
@@ -29,7 +57,14 @@ from minilab.pipeline import (
 from minilab.queue import NotInQueue, QueueItem, Verdict, mark_shown, queue_items
 from minilab.queue import review as review_item
 from minilab.records import RETIRED_FAMILIES, Family, RecordStore, Stage, run_of
-from minilab.run import ManifestExists, MemoryPolicy, RunManifest, default_models, load_manifest
+from minilab.run import (
+    DEFAULT_MODELS,
+    ManifestExists,
+    MemoryPolicy,
+    RunManifest,
+    default_models,
+    load_manifest,
+)
 from minilab.scheduler import Pair, Scheduler, all_pairs, canonical_pair
 
 app = typer.Typer(no_args_is_help=True, help="Minilab: a filter-first search loop.")
@@ -361,3 +396,149 @@ def report(run_id: str, root: RootOption = None) -> None:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     typer.echo(format_report(result))
+
+
+# --- grading the benchmark (build plan Task 20) ---
+
+grade_app = typer.Typer(
+    no_args_is_help=True,
+    help="Grade the benchmark's two queues against the sealed hidden set.",
+)
+app.add_typer(grade_app, name="grade")
+
+OutOption = Annotated[
+    Path,
+    typer.Option("--out", help="The sealed grading directory, outside every repository."),
+]
+
+
+@grade_app.command("package")
+def grade_package(
+    first_run: str,
+    second_run: str,
+    hidden: Annotated[Path, typer.Option("--hidden", help="The sealed hidden set (hidden.json).")],
+    out: OutOption,
+    root: RootOption = None,
+) -> None:
+    """Write the blind package and its key for two runs' queues. Reads the runs, never writes."""
+    store = RecordStore(_root(root))
+    try:
+        check_sealed_dir(out, store.root)
+        package, key = build_package(
+            store, (first_run, second_run), load_hidden(hidden), random.SystemRandom()
+        )
+        write_package(out, package, key)
+    except (UnsealedOutput, PackageExists, ValueError, OSError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(
+        f"Wrote the blind package to {out}: {len(package.items)} queue items, "
+        f"{len(package.hidden)} hidden results, {len(batches(package))} batches. "
+        "The key is in key.json there."
+    )
+
+
+@grade_app.command("propose")
+def grade_propose(
+    out: OutOption,
+    budget_tokens: Annotated[
+        int, typer.Option("--budget-tokens", min=1, help="Token cap over every grading call.")
+    ],
+    family: Annotated[
+        Family, typer.Option("--family", help="The grader's family: never an author's.")
+    ] = Family.codex,
+    model: Annotated[
+        str | None, typer.Option("--model", help="Model id (default: the family's default).")
+    ] = None,
+    timeout_s: Annotated[
+        float, typer.Option("--timeout-s", min=1.0, help="Time limit of one call, in seconds.")
+    ] = DEFAULT_TIMEOUT_S,
+    root: RootOption = None,
+) -> None:
+    """Have a model propose matches for each batch not yet stored. Prints counts only."""
+    try:
+        check_sealed_dir(out, _root(root))
+        backend = backends_for({family: model or DEFAULT_MODELS[family]})[family]
+        results = propose(out, backend, token_cap=budget_tokens, timeout_s=timeout_s)
+    except (
+        UnsealedOutput,
+        FamilyRetired,
+        NoChecker,
+        GradeBusy,
+        GradeBudgetExceeded,
+        ModelUnavailable,
+        ValueError,
+        KeyError,
+        OSError,
+    ) as exc:
+        typer.echo(f"Stopped: {exc}", err=True)
+        try:
+            typer.echo(f"Tokens spent on grading so far: {spent_tokens(out):,}", err=True)
+        except (ValueError, OSError):
+            pass
+        raise typer.Exit(code=2) from exc
+    for result in results:
+        kinds = [p.kind for p in result.proposals]
+        typer.echo(
+            f"{result.batch.name}: {kinds.count('strict')} strict and "
+            f"{kinds.count('near_miss')} near-miss proposals; "
+            f"{len(result.uncovered)} of {len(result.batch.hidden_ids)} hidden results got "
+            f"neither a match nor a closest item "
+            f"({result.tokens_in + result.tokens_out:,} tokens, {result.model})"
+        )
+    typer.echo(f"Tokens spent on grading: {spent_tokens(out):,}")
+
+
+@grade_app.command("show")
+def grade_show(out: OutOption) -> None:
+    """Print the proposals with their texts, still blind: the key is not read."""
+    try:
+        text = format_proposals(load_package(out), load_complete(out))
+    except (GradingIncomplete, ValueError, OSError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(text)
+
+
+@grade_app.command("tally")
+def grade_tally(
+    out: OutOption,
+    confirmed: Annotated[
+        Path,
+        typer.Option("--confirmed", help="JSON list of the user's verdicts on the proposals."),
+    ],
+    root: RootOption = None,
+) -> None:
+    """Unblind the confirmed matches, count them for each mode, and apply the decision rule.
+
+    The first tally is kept in the sealed directory. A later one with other
+    verdicts is refused.
+    """
+    store = RecordStore(_root(root))
+    try:
+        proposals = [p for result in load_complete(out) for p in result.proposals]
+        verdicts = CONFIRMATIONS.validate_json(confirmed.read_bytes())
+        counts = tally(store, load_key(out), proposals, verdicts)
+        outcome = apply_rule(counts["structured"], counts["plain"])
+        by_pairings = apply_rule(counts["structured"], counts["plain"], by_pairings=True)
+        record_tally(out, verdicts, counts, outcome)
+    except (GradingIncomplete, UnsealedOutput, ValueError, KeyError, OSError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for mode in ("plain", "structured"):
+        count = counts[mode]
+        typer.echo(
+            f"Queue {count.label} = {count.run_id} ({mode}): {count.queue_size} items; "
+            f"strict {count.strict}; near-miss {count.near_miss} "
+            f"({count.near_miss_per_item} per item); confirmed pairings: "
+            f"{count.strict_pairings} strict, {count.near_miss_pairings} near-miss"
+        )
+    typer.echo(f"The rule (doc-gmj) gives: {outcome.verdict}, clause {outcome.clause}.")
+    typer.echo(f"  {outcome.reason}")
+    if (by_pairings.verdict, by_pairings.clause) != (outcome.verdict, outcome.clause):
+        typer.echo(
+            "Counting confirmed pairings, not hidden results, the rule gives: "
+            f"{by_pairings.verdict}, clause {by_pairings.clause}. The design does not say "
+            "which count it means."
+        )
+    typer.echo("The decision is the user's.")
