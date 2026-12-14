@@ -607,7 +607,8 @@ working directory (as when `TMPDIR` is inside a repository).
 default, `low`, so the effort is set here (user decision 2026-11-28: medium to
 start)."""
 
-_LOGIN_LOCK = ".minilab-auth.lock"
+LOGIN_LOCK = ".minilab-auth.lock"
+"""The lock file next to the user's codex login. One minilab codex command holds it at a time."""
 
 
 def parse_codex(raw: str, *, model: str, prompt: str = "") -> ModelReply:
@@ -743,7 +744,7 @@ class CodexBackend:
             "XDG_STATE_HOME": str(own_home / ".local" / "state"),
         }
         try:
-            lock = open(login.parent / _LOGIN_LOCK, "a")
+            lock = open(login.parent / LOGIN_LOCK, "a")
         except OSError as exc:
             raise ModelNotStarted(f"codex: cannot lock the login at {login}: {exc}") from exc
         with lock:

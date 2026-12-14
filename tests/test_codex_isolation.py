@@ -362,6 +362,57 @@ def test_a_failed_write_back_never_replaces_the_result(tmp_path: Path) -> None:
                for n in getattr(caught.value, "__notes__", []))
 
 
+def _catalog_codex(tmp_path: Path, slugs: list[str], ran_exec: Path) -> Path:
+    """A stand-in `codex` whose `debug models` prints a catalog, and which notes any other call."""
+    catalog = json.dumps({"models": [{"slug": slug} for slug in slugs]})
+    return _fake_codex(
+        tmp_path,
+        "if sys.argv[1:3] == ['debug', 'models']:\n"
+        f"    print({catalog!r})\n"
+        "    sys.exit(0)\n"
+        f"pathlib.Path({str(ran_exec)!r}).write_text('x')",
+    )
+
+
+def test_the_sink_serves_the_catalog_of_the_codex_under_test(tmp_path: Path) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    from codex_sink import cli_catalog
+
+    home = _real_home(tmp_path)
+    # Another codex client last wrote the shared cache, and its catalog lacks the model.
+    (home / ".codex" / "models_cache.json").write_text(
+        json.dumps({"client_version": "0.1", "models": [{"slug": "gpt-old"}]})
+    )
+    binary = _catalog_codex(tmp_path, ["gpt-test", "gpt-other"], tmp_path / "ran")
+    served = json.loads(cli_catalog(str(binary), {"HOME": str(home)}))
+    assert [model["slug"] for model in served["models"]] == ["gpt-test", "gpt-other"]
+
+
+def test_the_capture_refuses_a_model_the_catalog_does_not_list(tmp_path: Path) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    from codex_sink import capture_codex_request
+
+    home = _real_home(tmp_path)
+    ran = tmp_path / "ran"
+    binary = _catalog_codex(tmp_path, ["gpt-test"], ran)
+    with pytest.raises(RuntimeError, match="does not list gpt-missing"):
+        capture_codex_request(
+            model="gpt-missing", env={"HOME": str(home)}, timeout_s=30, binary=str(binary)
+        )
+    # No request is captured under a fallback configuration: codex exec never ran.
+    assert not ran.exists()
+
+
+def test_a_codex_that_prints_no_catalog_is_an_error(tmp_path: Path) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    from codex_sink import cli_catalog
+
+    home = _real_home(tmp_path)
+    binary = _fake_codex(tmp_path, "pass")
+    with pytest.raises(RuntimeError, match="catalog"):
+        cli_catalog(str(binary), {"HOME": str(home)})
+
+
 @pytest.mark.live
 @pytest.mark.skipif(shutil.which("codex") is None, reason="codex is not installed")
 def test_the_real_codex_request_carries_no_user_context() -> None:
