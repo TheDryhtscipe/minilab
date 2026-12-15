@@ -44,8 +44,20 @@ private theorem phase (x : Fin n → ℝ) (i j : Fin n) (m : ℕ) :
 
 private def row (z : Fin n → ℂ) (i : Fin n) (m : ℕ) := z i ^ m * conj (P z m)
 
-private theorem row_series (k : ℝ) (x : Fin n → ℝ) (hc : Critical k x) (i : Fin n) :
-    HasSum (fun m : ℕ => weight k m * (row (points x) i m).im) 0 ∧
+/-- Negative derivative of the unnormalised potential at a label. -/
+def drive (k : ℝ) (x : Fin n → ℝ) (i : Fin n) := -∑ j, force k (x i-x j)
+
+theorem drive_eq (k : ℝ) (x : Fin n → ℝ) (i : Fin n) :
+    drive k x i = -deriv (potential k x) (x i) := by
+  have h : HasDerivAt (potential k x) (∑ j, force k (x i - x j)) (x i) := by
+    unfold potential
+    refine HasDerivAt.fun_sum fun j _ => ?_
+    simpa only [Function.comp_def, mul_one] using
+      (kernelD k _).comp (x i) ((hasDerivAt_id' (x i)).sub_const (x j))
+  rw [h.deriv, drive]
+
+private theorem row_series (k : ℝ) (x : Fin n → ℝ) (i : Fin n) :
+    HasSum (fun m : ℕ => weight k m * (row (points x) i m).im) (drive k x i) ∧
     HasSum (fun m : ℕ => weight k m * (m * (row (points x) i m).re))
       (-deriv (deriv (potential k x)) (x i)) := by
   have e (m : ℕ) : row (points x) i m =
@@ -55,7 +67,8 @@ private theorem row_series (k : ℝ) (x : Fin n → ℝ) (hc : Critical k x) (i 
     exact Finset.sum_congr rfl fun j _ => phase x i j m
   constructor
   · have h := hasSum_sum (s := Finset.univ) (fun j _ => force_series k (x i-x j))
-    rw [Finset.sum_neg_distrib, Cyclic.rows hc i, neg_zero] at h
+    rw [Finset.sum_neg_distrib] at h
+    unfold drive
     simpa only [e, Complex.im_sum, Complex.exp_ofReal_mul_I_im, Finset.mul_sum] using h
   · have h := hasSum_sum (s := Finset.univ) (fun j _ => bend_series k (x i-x j))
     simpa only [e, Complex.re_sum, Complex.exp_ofReal_mul_I_re, Finset.mul_sum,
@@ -141,13 +154,69 @@ def splitTerm (k : ℝ) (x : Fin n → ℝ) (i j : Fin n) : ℝ :=
   if i = j then 0 else if points x i = points x j then
     -deriv (deriv (potential k x)) (x i) else 0
 
-private theorem pair_test (k : ℝ) (x : Fin n → ℝ) (hx : Critical k x) (i j : Fin n) :
-    HasSum (fun m => weight k m * pair (points x) i j m) (splitTerm k x i j) := by
+private theorem cot_factor (x : Fin n → ℝ) (i j : Fin n) (h : points x i ≠ points x j) :
+    -((points x i + points x j)/(points x i - points x j)).im =
+      cos ((x i-x j)/2) / sin ((x i-x j)/2) := by
+  let a := (x i+x j)/2
+  let t := (x i-x j)/2
+  let u := Complex.exp (a * Complex.I)
+  have trig (b : ℝ) : Complex.exp (b * Complex.I) =
+      (cos b : ℂ) + (sin b : ℂ)*Complex.I := by
+    apply Complex.ext <;> simp only [Complex.exp_ofReal_mul_I_re,
+      Complex.exp_ofReal_mul_I_im,Complex.add_re,Complex.add_im,Complex.mul_re,
+      Complex.mul_im,Complex.I_re,Complex.I_im,Complex.ofReal_re,Complex.ofReal_im] <;> ring
+  have hi : points x i = u * (cos t + (sin t : ℂ)*Complex.I) := by
+    unfold points u
+    rw [← trig, ← Complex.exp_add]
+    congr 1
+    unfold a t
+    push_cast
+    ring
+  have hj : points x j = u * (cos t - (sin t : ℂ)*Complex.I) := by
+    have e : points x j = u * Complex.exp ((↑(-t) : ℂ)*Complex.I) := by
+      unfold points u
+      rw [← Complex.exp_add]
+      congr 1
+      unfold a t
+      push_cast
+      ring
+    rw [e, trig, cos_neg,sin_neg]
+    push_cast
+    ring
+  have hs : sin t ≠ 0 := by
+    intro he
+    apply h
+    rw [hi,hj,he]
+    simp
+  have e : (points x i + points x j)/(points x i - points x j) =
+      -Complex.I * (↑(cos t / sin t) : ℂ) := by
+    apply (div_eq_iff (sub_ne_zero.mpr h)).mpr
+    rw [hi,hj,Complex.ofReal_div]
+    rw [← mul_div_assoc, div_mul_eq_mul_div]
+    apply (eq_div_iff (Complex.ofReal_ne_zero.mpr hs)).mpr
+    ring_nf
+    rw [Complex.I_sq]
+    ring
+  rw [e]
+  rw [Complex.mul_im, Complex.neg_re, Complex.neg_im, Complex.I_re, Complex.I_im,
+    Complex.ofReal_re, Complex.ofReal_im]
+  unfold t
+  ring
+
+/-- Ordered contribution, with the double sum counting each unordered pair twice.
+At a repeated site use the actual split derivative, including all self labels. -/
+def cotPair (k : ℝ) (x : Fin n → ℝ) (i j : Fin n) : ℝ :=
+  if i = j then 0 else if points x i = points x j then
+    -deriv (deriv (potential k x)) (x i) else
+    (cos ((x i-x j)/2) / sin ((x i-x j)/2))/2 * (drive k x i - drive k x j)
+
+private theorem pair_test (k : ℝ) (x : Fin n → ℝ) (i j : Fin n) :
+    HasSum (fun m => weight k m * pair (points x) i j m) (cotPair k x i j) := by
   by_cases hij : i = j
-  · simp [pair, splitTerm, hij]
-  obtain ⟨hi,hi'⟩ := row_series k x hx i
+  · simp [pair, cotPair, hij]
+  obtain ⟨hi,hi'⟩ := row_series k x i
   by_cases e : points x i = points x j
-  · rw [splitTerm, ite_eq_right hij, ite_eq_left e]
+  · rw [cotPair, ite_eq_right hij, ite_eq_left e]
     apply hi'.congr_fun
     intro m
     rw [pair, ite_eq_right hij, ← e, diag, add_mul, Complex.add_re, mul_assoc]
@@ -162,9 +231,9 @@ private theorem pair_test (k : ℝ) (x : Fin n → ℝ) (hx : Critical k x) (i j
       apply mul_right_cancel₀ (sub_ne_zero.mpr (show u ≠ v from e))
       have h : c * (u-v) = u+v := div_mul_cancel₀ _ (sub_ne_zero.mpr e)
       linear_combination geo u v m - geo v u m + (v^m-u^m) * h
-    rw [splitTerm, ite_eq_right hij, ite_eq_right e]
-    have h := (hi.sub (row_series k x hx j).1).mul_left (-c.im/2)
-    rw [sub_self,mul_zero] at h
+    rw [cotPair, ite_eq_right hij, ite_eq_right e]
+    have h := (hi.sub (row_series k x j).1).mul_left (-c.im/2)
+    rw [← cot_factor x i j e]
     apply h.congr_fun
     intro m
     rw [pair, ite_eq_right hij, eq, mul_assoc, sub_mul, Complex.mul_re c,
@@ -172,12 +241,21 @@ private theorem pair_test (k : ℝ) (x : Fin n → ℝ) (hx : Critical k x) (i j
     unfold row u v
     ring
 
+/-- The full cotangent test, without a stationarity or separation assumption. -/
+theorem cot_trace (k : ℝ) (x : Fin n → ℝ) :
+    HasSum (fun m => weight k m * D (points x) m) (∑ i, ∑ j, cotPair k x i j) := by
+  have h := hasSum_sum (s := Finset.univ) (fun i _ =>
+    hasSum_sum (s := Finset.univ) (fun j _ => pair_test k x i j))
+  simpa only [← Finset.mul_sum, pair_sum] using h
+
+#print axioms drive_eq
+#print axioms cot_trace
+
 /-- Fourier form of the stationary cotangent test, including all multiplicities. -/
 theorem trace_at_critical {k : ℝ} {x : Fin n → ℝ} (hx : Critical k x) :
     HasSum (fun m => weight k m * D (points x) m) (∑ i, ∑ j, splitTerm k x i j) := by
-  have h := hasSum_sum (s := Finset.univ) (fun i _ =>
-    hasSum_sum (s := Finset.univ) (fun j _ => pair_test k x hx i j))
-  simpa only [← Finset.mul_sum, pair_sum] using h
+  have e (i : Fin n) : drive k x i = 0 := by rw [drive,Cyclic.rows hx,neg_zero]
+  simpa only [cotPair,splitTerm,e,sub_zero,mul_zero] using cot_trace k x
 
 theorem trace_nonpos {k : ℝ} {x : Fin n → ℝ} (hx : StablePairs k x) :
     ∃ r : ℝ, r ≤ 0 ∧ HasSum (fun m => weight k m * D (points x) m) r := by
@@ -197,4 +275,46 @@ theorem trace_nonpos {k : ℝ} {x : Fin n → ℝ} (hx : StablePairs k x) :
 #print axioms same
 #print axioms stable_of_second
 #print axioms trace_nonpos
+
+private theorem pair_bound (x : Fin n → ℝ) (i j : Fin n) (m : ℕ) :
+    ‖pair (points x) i j m‖ ≤ (m:ℝ) * n := by
+  have hz (a b : Fin n) : ‖Z (points x a) (points x b) m‖ ≤ (m:ℝ) := by
+    unfold Z
+    apply (norm_sum_le _ _).trans
+    simp [norm_pow,unit]
+  have hp : ‖P (points x) m‖ ≤ (n:ℝ) := by
+    unfold P
+    apply (norm_sum_le _ _).trans
+    simp [norm_pow,unit]
+  unfold pair
+  split
+  · simp
+    positivity
+  rw [Real.norm_eq_abs, abs_div, abs_of_pos (by norm_num : (0:ℝ) < 2)]
+  apply (div_le_iff₀ (by norm_num : (0:ℝ) < 2)).mpr
+  apply (Complex.abs_re_le_norm _).trans
+  rw [norm_mul, RCLike.norm_conj]
+  have h := (norm_add_le _ _).trans (add_le_add (hz i j) (hz j i))
+  exact (mul_le_mul h hp (norm_nonneg _) (by positivity)).trans (by ring_nf; exact le_rfl)
+
+/-- The split curvature is the continuous extension even when all the labels move. -/
+theorem cotPair_continuous (k : ℝ) (i j : Fin n) :
+    Continuous (fun x : Fin n → ℝ => cotPair k x i j) := by
+  have hs : Summable (fun m : ℕ => ‖weight k m * (m:ℝ)‖ * (n:ℝ)) := by
+    simpa using (bend_series k 0).summable.norm.mul_right (n:ℝ)
+  have he : (fun x : Fin n → ℝ => cotPair k x i j) =
+      fun x => ∑' m, weight k m * pair (points x) i j m :=
+    funext fun x => (pair_test k x i j).tsum_eq.symm
+  rw [he]
+  refine continuous_tsum (fun m => ?_) hs (fun m x => ?_)
+  · by_cases h : i = j
+    · simp only [pair,h,↓reduceIte,mul_zero]
+      exact continuous_const
+    simp only [pair,h,↓reduceIte,Z,P,points]
+    fun_prop
+  · rw [norm_mul,norm_mul,Real.norm_of_nonneg (Nat.cast_nonneg m),mul_assoc]
+    exact mul_le_mul_of_nonneg_left (pair_bound x i j m) (norm_nonneg _)
+
+#print axioms cotPair_continuous
+
 end Minilab.Conjectures.VonMisesCircle.Pentagon
