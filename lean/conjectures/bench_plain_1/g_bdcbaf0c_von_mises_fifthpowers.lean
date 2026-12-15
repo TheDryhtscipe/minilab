@@ -7,6 +7,8 @@ open scoped ComplexConjugate
 namespace Minilab.Conjectures.VonMisesCircle.Pentagon
 open Variation
 
+abbrev Labels := Fin 5
+
 def size (z : Labels → ℂ) := ‖P z 1‖ + ‖P z 2‖
 def U (z : Labels → ℂ) := ∏ i, z i
 variable {z : Labels → ℂ}
@@ -15,7 +17,7 @@ theorem size_nn (z : Labels → ℂ) : 0 ≤ size z := by unfold size; positivit
 
 theorem P_bound (hz : ∀ i, ‖z i‖ = 1) (m : ℕ) : ‖P z m‖ ≤ 5 := by
   apply (norm_sum_le _ _).trans
-  simp [norm_pow, hz, Labels]
+  simp [norm_pow, hz]
 
 theorem U_unit (hz : ∀ i, ‖z i‖ = 1) : ‖U z‖ = 1 := by
   simp [U, norm_prod, hz]

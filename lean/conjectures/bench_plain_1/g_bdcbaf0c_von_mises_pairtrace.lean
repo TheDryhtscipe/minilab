@@ -1,7 +1,7 @@
 import conjectures.bench_plain_1.g_bdcbaf0c_von_mises_harmonics
 import conjectures.bench_plain_1.g_bdcbaf0c_von_mises_cyclic
 
-/-! Symmetric pair test. At equal sites it evaluates the actual split curvature.
+/-! Symmetric pair test (doc-efx §1). At equal sites it evaluates the actual split curvature.
 No lower bound on angular separation is used. -/
 noncomputable section
 open Real
@@ -9,18 +9,18 @@ open scoped ComplexConjugate
 namespace Minilab.Conjectures.VonMisesCircle.Pentagon
 open Variation
 
-abbrev Labels := Fin 5
-def points (x : Labels → ℝ) (i : Labels) := Complex.exp (x i * Complex.I)
-def P (z : Labels → ℂ) (m : ℕ) := ∑ i, z i ^ m
-def triple (z : Labels → ℂ) (m l : ℕ) :=
+variable {n : ℕ}
+def points (x : Fin n → ℝ) (i : Fin n) := Complex.exp (x i * Complex.I)
+def P (z : Fin n → ℂ) (m : ℕ) := ∑ i, z i ^ m
+def triple (z : Fin n → ℂ) (m l : ℕ) :=
   (P z l * P z (m-l) * conj (P z m)).re
-def D (z : Labels → ℂ) (m : ℕ) :=
+def D (z : Fin n → ℂ) (m : ℕ) :=
   (∑ l ∈ Finset.range m, triple z m l) - (m:ℝ) * ‖P z m‖^2
 
-theorem unit (x : Labels → ℝ) (i : Labels) : ‖points x i‖ = 1 :=
+theorem unit (x : Fin n → ℝ) (i : Fin n) : ‖points x i‖ = 1 :=
   Complex.norm_exp_ofReal_mul_I _
 
-theorem same (x : Labels → ℝ) (i j : Labels) :
+theorem same (x : Fin n → ℝ) (i j : Fin n) :
     points x i = points x j ↔ SameSite (x i) (x j) := by
   rw [points, points, Complex.exp_eq_exp_iff_exists_int, SameSite]
   refine exists_congr fun m => ?_
@@ -32,7 +32,7 @@ theorem same (x : Labels → ℝ) (i j : Labels) :
     push_cast
     ring
 
-private theorem phase (x : Labels → ℝ) (i j : Labels) (m : ℕ) :
+private theorem phase (x : Fin n → ℝ) (i j : Fin n) (m : ℕ) :
     (points x i)^m * conj ((points x j)^m) =
       Complex.exp ((↑((m:ℝ) * (x i-x j)) : ℂ) * Complex.I) := by
   unfold points
@@ -42,9 +42,9 @@ private theorem phase (x : Labels → ℝ) (i j : Labels) (m : ℕ) :
   push_cast
   ring
 
-private def row (z : Labels → ℂ) (i : Labels) (m : ℕ) := z i ^ m * conj (P z m)
+private def row (z : Fin n → ℂ) (i : Fin n) (m : ℕ) := z i ^ m * conj (P z m)
 
-private theorem row_series (k : ℝ) (x : Labels → ℝ) (hc : Critical k x) (i : Labels) :
+private theorem row_series (k : ℝ) (x : Fin n → ℝ) (hc : Critical k x) (i : Fin n) :
     HasSum (fun m : ℕ => weight k m * (row (points x) i m).im) 0 ∧
     HasSum (fun m : ℕ => weight k m * (m * (row (points x) i m).re))
       (-deriv (deriv (potential k x)) (x i)) := by
@@ -89,11 +89,11 @@ private theorem skew {u v : ℂ} (hu : ‖u‖ = 1) (hv : ‖v‖ = 1) (h : u �
   rw [Complex.conj_re, Complex.neg_re] at hr
   linarith
 
-private def pair (z : Labels → ℂ) (i j : Labels) (m : ℕ) :=
+private def pair (z : Fin n → ℂ) (i j : Fin n) (m : ℕ) :=
   if i = j then 0 else
     ((Z (z i) (z j) m + Z (z j) (z i) m) * conj (P z m)).re / 2
 
-private theorem pair_sum (z : Labels → ℂ) (m : ℕ) :
+private theorem pair_sum (z : Fin n → ℂ) (m : ℕ) :
     ∑ i, ∑ j, pair z i j m = D z m := by
   let f := fun i j => (Z (z i) (z j) m * conj (P z m)).re
   have e (i j) : pair z i j m = (f i j + f j i)/2 - if i = j then f i j else 0 := by
@@ -124,24 +124,30 @@ private theorem pair_sum (z : Labels → ℂ) (m : ℕ) :
 
 
 /-- The only second-order tests needed are splits of coincident pairs. -/
-def StablePairs (k : ℝ) (x : Labels → ℝ) :=
+def StablePairs (k : ℝ) (x : Fin n → ℝ) :=
   Critical k x ∧ ∀ i j, i ≠ j → SameSite (x i) (x j) →
     0 ≤ deriv (deriv (potential k x)) (x i)
 
-theorem stable_of_second {k : ℝ} {x : Labels → ℝ} (hx : SecondOrder k x) :
+theorem stable_of_second {k : ℝ} {x : Fin n → ℝ} (hx : SecondOrder k x) :
     StablePairs k x := by
   refine ⟨hx.1,fun i j hij he => ?_⟩
   have h := hx.2 (split i j)
   rw [collision k x i j hij he] at h
+  have hn := i.pos
   exact nonneg_of_mul_nonneg_right h (by positivity)
 
-private theorem pair_test (k : ℝ) (x : Labels → ℝ) (hx : StablePairs k x) (i j : Labels) :
-    ∃ r : ℝ, r ≤ 0 ∧ HasSum (fun m => weight k m * pair (points x) i j m) r := by
+/-- Ordered pairs count each unordered collision twice. -/
+def splitTerm (k : ℝ) (x : Fin n → ℝ) (i j : Fin n) : ℝ :=
+  if i = j then 0 else if points x i = points x j then
+    -deriv (deriv (potential k x)) (x i) else 0
+
+private theorem pair_test (k : ℝ) (x : Fin n → ℝ) (hx : Critical k x) (i j : Fin n) :
+    HasSum (fun m => weight k m * pair (points x) i j m) (splitTerm k x i j) := by
   by_cases hij : i = j
-  · exact ⟨0, le_rfl, by simp [pair, hij]⟩
-  obtain ⟨hi,hi'⟩ := row_series k x hx.1 i
+  · simp [pair, splitTerm, hij]
+  obtain ⟨hi,hi'⟩ := row_series k x hx i
   by_cases e : points x i = points x j
-  · refine ⟨_, neg_nonpos.mpr (hx.2 i j hij ((same x i j).mp e)), ?_⟩
+  · rw [splitTerm, ite_eq_right hij, ite_eq_left e]
     apply hi'.congr_fun
     intro m
     rw [pair, ite_eq_right hij, ← e, diag, add_mul, Complex.add_re, mul_assoc]
@@ -156,8 +162,8 @@ private theorem pair_test (k : ℝ) (x : Labels → ℝ) (hx : StablePairs k x) 
       apply mul_right_cancel₀ (sub_ne_zero.mpr (show u ≠ v from e))
       have h : c * (u-v) = u+v := div_mul_cancel₀ _ (sub_ne_zero.mpr e)
       linear_combination geo u v m - geo v u m + (v^m-u^m) * h
-    refine ⟨0,le_rfl,?_⟩
-    have h := (hi.sub (row_series k x hx.1 j).1).mul_left (-c.im/2)
+    rw [splitTerm, ite_eq_right hij, ite_eq_right e]
+    have h := (hi.sub (row_series k x hx j).1).mul_left (-c.im/2)
     rw [sub_self,mul_zero] at h
     apply h.congr_fun
     intro m
@@ -166,14 +172,27 @@ private theorem pair_test (k : ℝ) (x : Labels → ℝ) (hx : StablePairs k x) 
     unfold row u v
     ring
 
-theorem trace_nonpos {k : ℝ} {x : Labels → ℝ} (hx : StablePairs k x) :
-    ∃ r : ℝ, r ≤ 0 ∧ HasSum (fun m => weight k m * D (points x) m) r := by
-  choose r hr hs using pair_test k x hx
-  refine ⟨∑ i, ∑ j, r i j, Finset.sum_nonpos (fun i _ => Finset.sum_nonpos (fun j _ => hr i j)), ?_⟩
+/-- Fourier form of the stationary cotangent test, including all multiplicities. -/
+theorem trace_at_critical {k : ℝ} {x : Fin n → ℝ} (hx : Critical k x) :
+    HasSum (fun m => weight k m * D (points x) m) (∑ i, ∑ j, splitTerm k x i j) := by
   have h := hasSum_sum (s := Finset.univ) (fun i _ =>
-    hasSum_sum (s := Finset.univ) (fun j _ => hs i j))
+    hasSum_sum (s := Finset.univ) (fun j _ => pair_test k x hx i j))
   simpa only [← Finset.mul_sum, pair_sum] using h
 
+theorem trace_nonpos {k : ℝ} {x : Fin n → ℝ} (hx : StablePairs k x) :
+    ∃ r : ℝ, r ≤ 0 ∧ HasSum (fun m => weight k m * D (points x) m) r := by
+  refine ⟨_, ?_, trace_at_critical hx.1⟩
+  refine Finset.sum_nonpos fun i _ => Finset.sum_nonpos fun j _ => ?_
+  unfold splitTerm
+  split
+  · exact le_rfl
+  · rename_i hij
+    split
+    · rename_i e
+      exact neg_nonpos.mpr (hx.2 i j hij ((same x i j).mp e))
+    · exact le_rfl
+
+#print axioms trace_at_critical
 #print axioms unit
 #print axioms same
 #print axioms stable_of_second

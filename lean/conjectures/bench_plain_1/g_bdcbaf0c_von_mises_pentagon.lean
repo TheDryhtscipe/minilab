@@ -20,7 +20,7 @@ private theorem each_root {z : Labels → ℂ} (hz : ∀ i, ‖z i‖ = 1) (hs :
   have e : (∑ i, ∑ m ∈ Finset.range 5, (z i / w)^m) = 5 := by
     rw [Finset.sum_comm]
     simp_rw [f]
-    have hp : P z 0 = 5 := by simp [P,Labels]
+    have hp : P z 0 = 5 := by simp [P]
     norm_num [Finset.sum_range_succ, hp, h 1 (by decide) (by decide),
       h 2 (by decide) (by decide), h 3 (by decide) (by decide), h 4 (by decide) (by decide)]
   obtain ⟨i,_,hi⟩ := Finset.exists_ne_zero_of_sum_ne_zero (e.trans_ne (by norm_num))

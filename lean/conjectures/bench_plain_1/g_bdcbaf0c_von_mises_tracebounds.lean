@@ -15,7 +15,7 @@ private theorem cross (z : Labels → ℂ) (m l : ℕ) :
 
 private theorem head (z : Labels → ℂ) (m : ℕ) :
     triple z m 0 = 5 * ‖P z m‖^2 := by
-  have he : P z 0 = 5 := by simp [P, Labels]
+  have he : P z 0 = 5 := by simp [P]
   rw [triple, he, Nat.sub_zero, mul_assoc, Complex.mul_conj, Complex.normSq_eq_norm_sq]
   rw [show (5:ℂ) = (↑(5:ℝ) : ℂ) by norm_num, ← Complex.ofReal_mul, Complex.ofReal_re]
 
