@@ -184,17 +184,22 @@ private theorem separated {y : Fin n → ℝ} {s : ℝ}
     split_ifs <;> first | omega | left; linarith | right; linarith
 
 /-- A concrete collection of n−2 disjoint-interior windows and the exact force sum. -/
-def Windows (n : ℕ) (k s : ℝ) :=
-  ∃ (S : Finset (Fin n)) (q : Fin n → ℝ), S.card = n-2 ∧
+def Packed (k s : ℝ) (S : Finset (Fin n)) (q : Fin n → ℝ) :=
+  S.card = n-2 ∧
     (∀ j ∈ S, 2*s ≤ q j ∧ q j ≤ 2*π-s) ∧
     (∀ i ∈ S, ∀ j ∈ S, i ≠ j → q i ≤ q j-s ∨ q j ≤ q i-s) ∧
     2 * repulsion k s = ∑ j ∈ S, (repulsion k (q j-s) - repulsion k (q j))
 
+def Windows (n : ℕ) (k s : ℝ) :=
+  ∃ (S : Finset (Fin n)) (q : Fin n → ℝ), Packed k s S q
+
 private theorem windows_of_pair {k s : ℝ} {y : Fin n → ℝ}
     (hb : ∀ i, ∑ j, repulsion k (y j-y i) = 0)
     (hs : ∀ i j, i ≠ j → s ≤ arc y i j) (a b : Fin n) (hab : a ≠ b)
-    (he : arc y a b = s) (hp : 0 < s) : Windows n k s := by
+    (he : arc y a b = s) (hp : 0 < s) :
+    Packed k s ({a,b} : Finset (Fin n))ᶜ (arc y a) := by
   let q := arc y a
+  change Packed k s ({a,b} : Finset (Fin n))ᶜ q
   have qa : q a = 0 := by simp [q,arc]
   have qb : q b = s := he
   have row (i) : ∑ j, repulsion k (q j - q i) = 0 := by
@@ -203,7 +208,7 @@ private theorem windows_of_pair {k s : ℝ} {y : Fin n → ℝ}
     obtain ⟨l,hl⟩ := coord y a i
     rw [show q j - q i = y j - y i + (↑(m-l : ℤ) : ℝ)*(2*π) by
       unfold q; push_cast; linarith, cycle]
-  refine ⟨({a,b} : Finset (Fin n))ᶜ, q, by rw [Finset.card_compl]; simp [hab], ?_, ?_, ?_⟩
+  refine ⟨by rw [Finset.card_compl]; simp [hab], ?_, ?_, ?_⟩
   · intro j hj
     simp only [Finset.mem_compl, Finset.mem_insert, Finset.mem_singleton, not_or] at hj
     unfold q
@@ -224,11 +229,15 @@ private theorem windows_of_pair {k s : ℝ} {y : Fin n → ℝ}
     rw [Finset.sum_sub_distrib]
     linarith
 
-theorem short_windows (hn : 2 ≤ n) {k : ℝ} (hk : 0 < k) {x : Fin n → ℝ}
+theorem minimum_windows (hn : 2 ≤ n) {k : ℝ} (hk : 0 < k) {x : Fin n → ℝ}
     (hc : Critical k x) (hd : ∀ i j, i ≠ j → ¬ SameSite (x i) (x j))
     (hi : ¬IsEquispacedRotation n x) :
     ∃ t ∈ Ioo 0 (π/2), k * sin t ^ 2 = cos t ∧
-      ∃ s, 0 < s ∧ s < min t (step n) ∧ Windows n k s := by
+      ∃ (p : Equiv.Perm (Fin n)) (y : Fin n → ℝ) (m : Fin n → ℤ),
+        StrictMono y ∧ (∀ i, y i ∈ Ico 0 (2*π)) ∧ (∀ i, x (p i) = y i + m i * (2*π)) ∧
+        ∃ a b, a ≠ b ∧ 0 < arc y a b ∧ arc y a b < min t (step n) ∧
+          (∀ i j, i ≠ j → arc y a b ≤ arc y i j) ∧
+          Packed k (arc y a b) ({a,b} : Finset (Fin n))ᶜ (arc y a) := by
   let _ : NeZero n := ⟨by omega⟩
   obtain ⟨p,y,m,hy,hr,he⟩ := ordered_lifts x hd
   obtain ⟨t,ht,heq,_,ha⟩ := inflection hk
@@ -245,7 +254,7 @@ theorem short_windows (hn : 2 ≤ n) {k : ℝ} (hk : 0 < k) {x : Fin n → ℝ}
   have low (i j) (h : i ≠ j) : arc y a b ≤ arc y i j :=
     hm (i,j) (Finset.mem_filter.mpr ⟨Finset.mem_univ _, h⟩)
   have hp := arc_pos hy hr hne
-  refine ⟨t,ht,heq,arc y a b,hp,?_,windows_of_pair hb low a b hne rfl hp⟩
+  refine ⟨t,ht,heq,p,y,m,hy,hr,he,a,b,hne,hp,?_,low,windows_of_pair hb low a b hne rfl hp⟩
   by_contra! h
   obtain ⟨c,hc'⟩ := rigidity (by linarith [ht.1,ht.2] : t ≤ π) ha y hb
     (fun i j hij => h.trans (low i j hij))
@@ -254,5 +263,14 @@ theorem short_windows (hn : 2 ≤ n) {k : ℝ} (hk : 0 < k) {x : Fin n → ℝ}
   rw [he, hc', angle]
   ring
 
+theorem short_windows (hn : 2 ≤ n) {k : ℝ} (hk : 0 < k) {x : Fin n → ℝ}
+    (hc : Critical k x) (hd : ∀ i j, i ≠ j → ¬ SameSite (x i) (x j))
+    (hi : ¬IsEquispacedRotation n x) :
+    ∃ t ∈ Ioo 0 (π/2), k * sin t ^ 2 = cos t ∧
+      ∃ s, 0 < s ∧ s < min t (step n) ∧ Windows n k s := by
+  obtain ⟨t,ht,e,_,y,_,_,_,_,a,b,_,hp,hl,_,hw⟩ := minimum_windows hn hk hc hd hi
+  exact ⟨t,ht,e,arc y a b,hp,hl,_,_,hw⟩
+
+#print axioms minimum_windows
 #print axioms short_windows
 end Minilab.Conjectures.VonMisesCircle.Separation
