@@ -115,7 +115,7 @@ example (hn : 3 ≤ n) (hk : T n ≤ k) (x : Fin n → ℝ)
   · exact Or.inl ((site_iff _ _).mp h)
   · exact Or.inr h
 
--- Criticality at a genuine collision is possible, so C is not vacuous.
+-- A total collision is critical, so the hypothesis of C can hold.
 example (hn : 3 ≤ n) (hk : T n ≤ k) :
     Critical k (fun _ : Fin n => 0) ∧
       deriv (deriv (fun t : ℝ => ∑ _ : Fin n, exp (k * cos (t - 0)))) 0 < 0 := by
@@ -129,7 +129,7 @@ example (hn : 3 ≤ n) (hk : T n ≤ k) :
   exact ⟨hc, pair_negative hn ((kappaSharp_pos hn).trans_le hk) (high_sharp hn hk) hc
     ⟨0, by omega⟩ ⟨1, by omega⟩ h0 ⟨0, by simp⟩⟩
 
--- The regular configuration passes the second-order test, so P2 is not vacuous.
+-- The regular configuration passes the second-order test, so the hypothesis of P2 can hold.
 example (hn : 3 ≤ n) (hk : T n ≤ k) : SecondOrder k (Spectral.angle (n := n)) := by
   rw [eqT] at hk
   exact witness hn ((kappaSharp_pos hn).trans_le hk) (high_sharp hn hk)
@@ -144,7 +144,7 @@ example : kappaSharp 7 = 49/11 * (log 2 + 3 * log 9) + 147/4 := by
 example : kappaSharp 10 = 100/11 * (log 2 + 5 * log (27/2)) + 75 := by
   norm_num [kappaSharp]
 
--- The hypothesis of the cut argument holds below the recorded threshold.
+-- At n = 3 the hypothesis of the cut argument holds at k = 3, below the recorded threshold.
 example : High 3 3 ∧ (3:ℝ) < kappaSharp 3 := by
   constructor
   · unfold High

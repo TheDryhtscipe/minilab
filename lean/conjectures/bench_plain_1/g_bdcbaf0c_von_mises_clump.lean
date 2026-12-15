@@ -10,8 +10,9 @@ namespace Minilab.Conjectures.VonMisesCircle.Clump
 open Variation
 variable {n : ℕ}
 
-/-- The only hypothesis on the concentration. `high_sharp` derives it from the
-threshold of doc-cn8 §2 and `high_log` from k ≥ (8/9) n² log n. -/
+/-- The hypothesis on the concentration, always used together with 0 < k.
+`high_sharp` derives it from the threshold of doc-cn8 §2 and `high_log` from
+k ≥ (8/9) n² log n. -/
 def High (n : ℕ) (k : ℝ) : Prop :=
   ((n : ℝ) - 2) * (k + 1) ≤ exp (k * (1 - cos (π / n)))
 
@@ -115,7 +116,7 @@ theorem frame (hn : 0 < n) (x : Fin n → ℝ) :
 decreases on [g, π]. Split the labels at q a. Pairs across the split at frame
 distance at most π push the two sides apart. The other pairs act across the free
 arc with force at most ψ(g). The forces on one side sum to zero. The bound is
-vacuous for q b - q a > π, where the left side is not positive. -/
+trivial for q b - q a > π, where the left side is not positive. -/
 theorem cut {k g : ℝ} (hk : 0 ≤ k) (hg0 : 0 ≤ g) (hg : g ≤ π)
     (hanti : AntitoneOn (repulsion k) (Icc g π)) (q : Fin n → ℝ)
     (hq : ∀ i, 0 ≤ q i ∧ q i ≤ 2*π - g)
@@ -335,7 +336,7 @@ theorem two_near (hn : 3 ≤ n) {k : ℝ} (hk : 0 < k) (h : High n k) :
   have := mul_self_lt_mul_self (by positivity : 0 ≤ π/n * (k+1)) hlt
   nlinarith [sq_nonneg (k-1), mul_pos hk (mul_pos h0 h0)]
 
-/-- Below 1/(k+1) the profile is almost linear. -/
+/-- A linear lower bound for the profile below 1/(k+1). -/
 theorem near_force {k d : ℝ} (hk : 0 < k) (hd0 : 0 < d) (hd : d ≤ 1/(k+1)) :
     d * (k * exp k) < 2 * repulsion k d := by
   have hd1 : d ≤ 1 := hd.trans (by rw [div_le_one (by linarith)]; linarith)
@@ -360,7 +361,7 @@ theorem near_force {k d : ℝ} (hk : 0 < k) (hd0 : 0 < d) (hd : d ≤ 1/(k+1)) :
     mul_le_mul hsin hexp (by positivity) (by nlinarith)
   nlinarith [mul_pos hd0 (exp_pos k), mul_pos hk (mul_pos hd0 (exp_pos k))]
 
-/-- Curvature bound outside the cap of half-width β. -/
+/-- Curvature bound where the cosine is at most c. -/
 theorem curv_le {k v c : ℝ} (hk : 0 ≤ k) (hc : cos v ≤ c) :
     |curvature k v| ≤ k * (k+1) * exp (k*c) := by
   have hs : sin v ^ 2 ≤ 1 := sin_sq_le_one v

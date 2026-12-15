@@ -199,7 +199,8 @@ theorem high_sharp (hn : 3 ≤ n) {k : ℝ} (hk : kappaSharp n ≤ k) : High n k
         (Real.exp_log (by positivity)).symm
     _ ≤ _ := exp_le_exp.mpr hlog
 
-/-- The Clump-Marching theorem as recorded in doc-cn8 §2. -/
+/-- Conjectures P3 and C at the threshold of doc-cn8 §2. The gradient-flow part
+of the recorded theorem is not formalised. -/
 theorem clump_marching (hn : 3 ≤ n) {k : ℝ} (hk : kappaSharp n ≤ k) : P3 n k ∧ C n k :=
   have hp := (kappaSharp_pos hn).trans_le hk
   ⟨p3 hn hp (high_sharp hn hk), collision hn hp (high_sharp hn hk)⟩
