@@ -2,7 +2,7 @@
 
 `capture_codex_request` runs `codex exec` with `CodexBackend`'s own flags and
 per-call home, plus a provider override that points it at an HTTP server on
-127.0.0.1. The server serves `cached_catalog` for `/models`, records the
+127.0.0.1. The server serves `cli_catalog` for `/models`, records the
 `/v1/responses` body, and answers every other request with an error, so no
 model runs and nothing is spent. `minilab.models.codex_request` audits the
 body. This file is outside `src` because `src` holds no network code
@@ -10,7 +10,9 @@ body. This file is outside `src` because `src` holds no network code
 `scripts/probe_isolation.py` and tests/test_codex_isolation.py.
 """
 
+import fcntl
 import json
+import subprocess
 import tempfile
 import threading
 from collections.abc import Mapping
@@ -19,7 +21,7 @@ from pathlib import Path
 
 from pydantic import JsonValue
 
-from minilab.models.backends import CodexBackend, ModelUnavailable
+from minilab.models.backends import LOGIN_LOCK, CodexBackend, ModelUnavailable
 
 _SINK = "minilab_sink"
 
@@ -57,21 +59,46 @@ class _Sink(BaseHTTPRequestHandler):
         return
 
 
-def cached_catalog(home: Path) -> bytes | None:
-    """The model catalog codex last fetched (`~/.codex/models_cache.json`), as `/models` serves it.
+def cli_catalog(binary: str, env: Mapping[str, str], *, timeout_s: float = 120.0) -> bytes:
+    """The catalog this codex fetches for itself (`codex debug models`), as `/models` serves it.
 
-    A real call has an empty `CODEX_HOME`, so it fetches the server's catalog,
-    which sets the model's tools and instructions. The sink serves this copy so
-    the capture sees the same entry; with no copy codex falls back to the
-    catalog built into it, which can differ.
+    A real call has an empty `CODEX_HOME`, so it fetches the server's catalog
+    for its own client version; the catalog sets the model's tools and
+    instructions. The sink serves the same catalog, so the capture sees the
+    same entry. It does not read `~/.codex/models_cache.json`: every codex
+    client on the machine rewrites that file with the catalog for its own
+    version, and an older client's catalog can lack the model. Codex then
+    builds the request from a fallback entry, which no real call uses (bead
+    minilab-4e1866).
+
+    The command runs with the user's own codex home and holds the login lock,
+    as a real call does. It reaches no model. Raise RuntimeError if it prints
+    no catalog.
     """
+    home = Path(env.get("HOME") or Path.home())
     try:
-        cache: JsonValue = json.loads((home / ".codex" / "models_cache.json").read_bytes())
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(cache, dict) or not isinstance(cache.get("models"), list):
-        return None
-    return json.dumps({"models": cache["models"]}).encode()
+        with open(home / ".codex" / LOGIN_LOCK, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            done = subprocess.run(
+                [binary, "debug", "models"], capture_output=True, env=dict(env),
+                stdin=subprocess.DEVNULL, timeout=timeout_s, check=False,
+            )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"codex printed no model catalog: {exc}") from exc
+    try:
+        catalog: JsonValue = json.loads(done.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"codex printed no model catalog (exit {done.returncode})") from exc
+    if not isinstance(catalog, dict) or not isinstance(catalog.get("models"), list):
+        raise RuntimeError("codex printed a model catalog of an unknown shape")
+    return json.dumps({"models": catalog["models"]}).encode()
+
+
+def _slugs(catalog: bytes) -> set[str]:
+    models: JsonValue = json.loads(catalog)["models"]
+    assert isinstance(models, list)
+    return {slug for entry in models if isinstance(entry, dict)
+            and isinstance(slug := entry.get("slug"), str)}
 
 
 def capture_codex_request(
@@ -80,15 +107,17 @@ def capture_codex_request(
     """Run one Codex call against a local sink and return the request body it sent.
 
     The call uses `CodexBackend`'s own flags and per-call home, plus a provider
-    override that points it at the sink, which serves `cached_catalog`. The
+    override that points it at the sink, which serves `cli_catalog`. The
     call takes the login lock and may refresh the user's login, writing it
     back, as any real call does; it reaches no model. Raise RuntimeError if
-    codex sent no request.
+    codex prints no catalog, if its catalog does not list `model` (the request
+    would come from a fallback entry), or if codex sent no request.
     """
+    catalog = cli_catalog(binary, env)
+    if model not in _slugs(catalog):
+        raise RuntimeError(f"the catalog of {binary} does not list {model}")
     bodies: list[bytes] = []
-    handler = type("Sink", (_Sink,), {"bodies": bodies,
-                                      "catalog": cached_catalog(Path(env.get("HOME") or
-                                                                     Path.home()))})
+    handler = type("Sink", (_Sink,), {"bodies": bodies, "catalog": catalog})
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)

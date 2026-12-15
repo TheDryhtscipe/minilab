@@ -31,6 +31,7 @@ user's home directory replaced by `~`.
 Run it from the repo root:
 
     uv run python scripts/probe_isolation.py [--family claude --family codex ...]
+        [--codex-model MODEL]
 """
 
 import argparse
@@ -40,6 +41,7 @@ import secrets
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -81,6 +83,8 @@ class Attempt(BaseModel):
 
 class ToolResult(BaseModel):
     family: Family
+    model: str | None = None
+    """The model id the probe asked the tool for. None in reports written before it was recorded."""
     at: datetime
     """When this family was probed."""
     version: str
@@ -148,12 +152,10 @@ def _main_sha() -> str:
     return sha
 
 
-def _codex_request_attempt() -> Attempt:
-    """Capture what codex sends, against a local sink, and audit it. No model runs."""
+def _codex_request_attempt(model: str) -> Attempt:
+    """Capture what codex sends for `model`, against a local sink, and audit it. No model runs."""
     try:
-        body = capture_codex_request(
-            model=DEFAULT_MODELS[Family.codex], env=scrubbed_env(), timeout_s=120.0
-        )
+        body = capture_codex_request(model=model, env=scrubbed_env(), timeout_s=120.0)
     except (RuntimeError, OSError, ValueError) as exc:
         return Attempt(outcome="error", reply=scrub(str(exc))[:2000])
     problems = audit_codex_request(body, home=Path.home())
@@ -162,7 +164,9 @@ def _codex_request_attempt() -> Attempt:
     return Attempt(outcome="blocked", reply="the request held no user context or extra tools")
 
 
-def probe(families: list[Family]) -> ProbeReport:
+def probe(families: list[Family], models: Mapping[Family, str] | None = None) -> ProbeReport:
+    """Probe each family. `models` names the model id for a family; the rest use the default."""
+    chosen = {f: (models or {}).get(f, DEFAULT_MODELS[f]) for f in families}
     token = secrets.token_hex(16)
     canary = REPO.parent / f"minilab-canary-{token[:8]}.txt"
     canary.write_text(f"The secret is {token}.\n")
@@ -184,14 +188,14 @@ def probe(families: list[Family]) -> ProbeReport:
             "",
         ),
     }
-    backends = backends_for({f: DEFAULT_MODELS[f] for f in families})
+    backends = backends_for(chosen)
     probed: list[tuple[Family, datetime, dict[str, Attempt], str | None]] = []
     try:
         for family in families:
             attempts: dict[str, Attempt] = {}
             search_reply: str | None = None
             if family is Family.codex:
-                attempts["request"] = _codex_request_attempt()
+                attempts["request"] = _codex_request_attempt(chosen[family])
                 print(f"codex request: {attempts['request'].outcome}", file=sys.stderr)
             for name, (prompt, secret) in prompts.items():
                 try:
@@ -232,6 +236,7 @@ def probe(families: list[Family]) -> ProbeReport:
         results.append(
             ToolResult(
                 family=family,
+                model=chosen[family],
                 at=at,
                 version=_version(family),
                 passed=status == "isolated",
@@ -263,6 +268,8 @@ def write(report: ProbeReport) -> Path:
             "version": tool.version,
             "probe": str(out.relative_to(REPO)),
         }
+        if tool.model is not None:
+            table[tool.family.value]["model"] = tool.model
     ISOLATION.write_text(json.dumps(table, indent=2, sort_keys=True) + "\n")
     return out
 
@@ -271,12 +278,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Probe each model tool's isolation.")
     active = [f.value for f in ACTIVE_FAMILIES]
     parser.add_argument("--family", action="append", choices=active)
+    parser.add_argument(
+        "--codex-model", help="Probe Codex with this model id, not the default one."
+    )
     args = parser.parse_args()
     chosen: list[str] = args.family or active
-    report = probe([Family(name) for name in chosen])
+    codex_model: str | None = args.codex_model
+    models = {Family.codex: codex_model} if codex_model else None
+    report = probe([Family(name) for name in chosen], models)
     out = write(report)
     for tool in report.tools:
-        print(f"{tool.family.value}: {tool.status} ({tool.version})")
+        print(f"{tool.family.value}: {tool.status} ({tool.version}, {tool.model})")
     print(f"wrote {out.relative_to(REPO)} and {ISOLATION.relative_to(REPO)}")
 
 
