@@ -275,4 +275,46 @@ theorem trace_nonpos {k : ℝ} {x : Fin n → ℝ} (hx : StablePairs k x) :
 #print axioms same
 #print axioms stable_of_second
 #print axioms trace_nonpos
+
+private theorem pair_bound (x : Fin n → ℝ) (i j : Fin n) (m : ℕ) :
+    ‖pair (points x) i j m‖ ≤ (m:ℝ) * n := by
+  have hz (a b : Fin n) : ‖Z (points x a) (points x b) m‖ ≤ (m:ℝ) := by
+    unfold Z
+    apply (norm_sum_le _ _).trans
+    simp [norm_pow,unit]
+  have hp : ‖P (points x) m‖ ≤ (n:ℝ) := by
+    unfold P
+    apply (norm_sum_le _ _).trans
+    simp [norm_pow,unit]
+  unfold pair
+  split
+  · simp
+    positivity
+  rw [Real.norm_eq_abs, abs_div, abs_of_pos (by norm_num : (0:ℝ) < 2)]
+  apply (div_le_iff₀ (by norm_num : (0:ℝ) < 2)).mpr
+  apply (Complex.abs_re_le_norm _).trans
+  rw [norm_mul, RCLike.norm_conj]
+  have h := (norm_add_le _ _).trans (add_le_add (hz i j) (hz j i))
+  exact (mul_le_mul h hp (norm_nonneg _) (by positivity)).trans (by ring_nf; exact le_rfl)
+
+/-- The split curvature is the continuous extension even when all the labels move. -/
+theorem cotPair_continuous (k : ℝ) (i j : Fin n) :
+    Continuous (fun x : Fin n → ℝ => cotPair k x i j) := by
+  have hs : Summable (fun m : ℕ => ‖weight k m * (m:ℝ)‖ * (n:ℝ)) := by
+    simpa using (bend_series k 0).summable.norm.mul_right (n:ℝ)
+  have he : (fun x : Fin n → ℝ => cotPair k x i j) =
+      fun x => ∑' m, weight k m * pair (points x) i j m :=
+    funext fun x => (pair_test k x i j).tsum_eq.symm
+  rw [he]
+  refine continuous_tsum (fun m => ?_) hs (fun m x => ?_)
+  · by_cases h : i = j
+    · simp only [pair,h,↓reduceIte,mul_zero]
+      exact continuous_const
+    simp only [pair,h,↓reduceIte,Z,P,points]
+    fun_prop
+  · rw [norm_mul,norm_mul,Real.norm_of_nonneg (Nat.cast_nonneg m),mul_assoc]
+    exact mul_le_mul_of_nonneg_left (pair_bound x i j m) (norm_nonneg _)
+
+#print axioms cotPair_continuous
+
 end Minilab.Conjectures.VonMisesCircle.Pentagon

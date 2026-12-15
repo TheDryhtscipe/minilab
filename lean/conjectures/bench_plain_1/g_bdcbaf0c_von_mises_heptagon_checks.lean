@@ -109,4 +109,40 @@ example (k : ℝ) : cotPair k (![0,2*π] : Fin 2 → ℝ) 0 1 = 2*k*exp k := by
   simp [Fin.sum_univ_two,x,curvature]
   ring
 
+
+-- A collision in the input does not prescribe which cluster must split.
+example (hk : 0 < k) (hu : k ≤ 2) (x : Fin 7 → ℝ)
+    (hg : ∀ i, fderiv ℝ (E k) x (Pi.single i 1) = 0)
+    (hc : ∃ a b, a ≠ b ∧ (x a : Angle) = (x b : Angle)) :
+    ∃ a b, a ≠ b ∧ (x a : Angle) = (x b : Angle) ∧
+      deriv (deriv (V k x)) (x a) < 0 := by
+  rw [eqE] at hg
+  obtain ⟨a,b,hne,he⟩ := hc
+  obtain ⟨i,j,hij,hs,hn⟩ := collision_seven hk hu x
+    ((critical_iff_grad_zero k x).mpr (funext hg))
+    ⟨a,b,hne,(site_iff _ _).mpr he⟩
+  exact ⟨i,j,hij,(site_iff _ _).mp hs,hn⟩
+
+-- Arbitrarily many other labels may approach the site at the same time.
+open Filter Topology in
+example {n : ℕ} (k : ℝ) (x : Fin n → ℝ) (i j : Fin n)
+    (hne : i ≠ j) (he : (x i : Angle) = (x j : Angle)) :
+    Tendsto (fun y => cotPair k y i j) (𝓝 x)
+      (𝓝 (-deriv (deriv (fun t : ℝ => ∑ r, exp (k*cos (t-x r)))) (x i))) := by
+  have h := (cotPair_continuous k i j).tendsto x
+  have eq : cotPair k x i j = -deriv (deriv (potential k x)) (x i) := by
+    rw [cotPair,ite_eq_right hne,ite_eq_left ((same x i j).mpr ((site_iff _ _).mpr he))]
+  rw [eq] at h
+  exact h
+
+-- The quantitative inequality uses the original power sums and Bessel normalisation.
+example (hk : 0 < k) (hu : k ≤ 2) (x : Fin 7 → ℝ) :
+    let p := fun m : ℕ => ∑ j, Complex.exp (x j * Complex.I) ^ m
+    504 * besselI 7 k * (‖p 1‖^2 + ‖p 2‖^2 + ‖p 3‖^2) ≤
+      ∑ i, ∑ j, cotPair k x i j := by
+  have h := coercive (unit x) hk hu (cot_trace k x)
+  norm_num [weight] at h
+  rw [show 36 * (14 * besselI 7 k) = 504 * besselI 7 k by ring] at h
+  exact h
+
 end Minilab.Conjectures.VonMisesCircle.Heptagon.Audit
