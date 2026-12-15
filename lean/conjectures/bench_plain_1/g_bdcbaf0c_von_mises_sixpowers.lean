@@ -175,6 +175,9 @@ theorem multiple_bound (hz : ∀ i, ‖z i‖ = 1) (m : ℕ) (hm : 6 ∣ m) :
     push_cast at ih ⊢
     linarith [near_phase hz j, size_nn z]
 
+#print axioms size_nn
+#print axioms P_bound
+#print axioms U_unit
 #print axioms characteristic
 #print axioms near_sixth
 #print axioms moment_bound
