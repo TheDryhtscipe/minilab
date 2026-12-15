@@ -2,8 +2,8 @@ import conjectures.bench_plain_1.g_bdcbaf0c_von_mises_flow_sharp
 import Mathlib.Analysis.ODE.ExistUnique
 
 /-! The gradient flow of the von Mises energy exists for all time from every
-initial point and is unique. With this the exceptional set of Part (c) is the
-collision set itself. -/
+initial point and is unique, for every n and every k ≥ 0. With this, for n ≥ 3 at
+high concentration, the exceptional set of Part (c) is the collision set itself. -/
 noncomputable section
 open Real Set Filter Topology NNReal
 namespace Minilab.Conjectures.VonMisesCircle.Flow
@@ -116,7 +116,8 @@ theorem exists_unique_flow (hk : 0 ≤ k) (x : Fin n → ℝ) :
   obtain ⟨γ, h0, hγ⟩ := exists_flow hk x
   exact ⟨γ, ⟨h0, hγ⟩, fun γ' h => flow_unique hk h.2 hγ (h.1.trans h0.symm)⟩
 
-/-- The exceptional set is the set of initial points with two labels at one site. -/
+/-- For n ≥ 3 at high concentration, the exceptional set is the set of initial points
+with two labels at one site. -/
 theorem bad_eq (hn : 3 ≤ n) (hk : 0 < k) (h : High n k) :
     BadInitialSet n k = {θ | ∃ a b, a ≠ b ∧ ∃ m : ℤ, θ a - θ b = m * (2*π)} := by
   ext θ
@@ -128,14 +129,16 @@ theorem bad_eq (hn : 3 ≤ n) (hk : 0 < k) (h : High n k) :
   · rintro ⟨a, b, hab, m, hm⟩
     exact ⟨exists_flow hk.le θ, a, b, hab, m, hm.symm⟩
 
-/-- From every initial point with labels at distinct sites the trajectory exists,
-is unique, and converges to a regular polygon. -/
+/-- For n ≥ 3 at high concentration, from every initial point with labels at distinct
+sites a trajectory exists and converges to a regular polygon, and every trajectory
+from that point equals it. -/
 theorem main (hn : 3 ≤ n) (hk : 0 < k) (h : High n k) (θ : Fin n → ℝ)
     (hθ : ∀ a b, a ≠ b → ∀ m : ℤ, θ a - θ b ≠ m * (2*π)) :
-    ∃! γ : ℝ → Fin n → ℝ, (γ 0 = θ ∧ IsGradientFlow n k γ) ∧ ConvergesToEquispaced n γ := by
+    ∃ γ : ℝ → Fin n → ℝ, (γ 0 = θ ∧ IsGradientFlow n k γ ∧ ConvergesToEquispaced n γ) ∧
+      ∀ γ' : ℝ → Fin n → ℝ, γ' 0 = θ → IsGradientFlow n k γ' → γ' = γ := by
   obtain ⟨γ, h0, hγ⟩ := exists_flow hk.le θ
-  refine ⟨γ, ⟨⟨h0, hγ⟩, converges hn hk h hγ fun a b hab hcos => ?_⟩,
-    fun γ' h' => flow_unique hk.le h'.1.2 hγ (h'.1.1.trans h0.symm)⟩
+  refine ⟨γ, ⟨h0, hγ, converges hn hk h hγ fun a b hab hcos => ?_⟩,
+    fun γ' h0' hγ' => flow_unique hk.le hγ' hγ (h0'.trans h0.symm)⟩
   obtain ⟨m, hm⟩ := (cos_eq_one_iff _).mp hcos
   rw [h0] at hm
   exact hθ a b hab m hm.symm

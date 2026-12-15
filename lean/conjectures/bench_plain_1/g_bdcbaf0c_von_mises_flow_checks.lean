@@ -1,6 +1,7 @@
 import conjectures.bench_plain_1.g_bdcbaf0c_von_mises_flow_exists
 
-/-! Expanded API regression tests and witnesses for Part (c) at high concentration. -/
+/-! Expanded API regression tests and witnesses for Part (c), for n ≥ 3 at high
+concentration. -/
 open Real Set Filter Topology
 noncomputable section
 namespace Minilab.Conjectures.VonMisesCircle.Flow.Audit
@@ -54,7 +55,8 @@ private theorem high33 : High 3 3 := by
   push_cast
   nlinarith
 
--- The recorded statement: the exceptional initial points have measure zero.
+-- The third clause of the recorded statement, restricted to n ≥ 3 and the recorded
+-- threshold: the exceptional initial points have measure zero.
 example (hn : 3 ≤ n) (hk : T n ≤ k) : MeasureTheory.volume (Bad n k) = 0 := by
   rw [eqBad, eqT] at *
   exact part_c_sharp hn hk
@@ -85,7 +87,7 @@ example : MeasureTheory.volume (BadInitialSet 7 100) = 0 := by
   push_cast
   nlinarith
 
--- The sign of the flow: each label is pushed away from the labels close to it.
+-- The drift of the flow, written out. For k > 0 a label within half a turn pushes away.
 example (hγ : F n k γ) (i : Fin n) (t : ℝ) :
     HasDerivAt (fun s => γ s i)
       (2 / (n:ℝ)^2 * ∑ j, k * sin (γ t i - γ t j) * exp (k * cos (γ t i - γ t j))) t := by
@@ -120,10 +122,11 @@ example (hn : 3 ≤ n) (hk : T n ≤ k) :
 example (hk : 0 ≤ k) (θ : Fin n → ℝ) : ∃! γ : ℝ → Fin n → ℝ, γ 0 = θ ∧ F n k γ :=
   exists_unique_flow hk θ
 
--- Existence, uniqueness, and convergence together.
+-- Existence and convergence, with uniqueness among all trajectories from the point.
 example (hn : 3 ≤ n) (hk : T n ≤ k) (θ : Fin n → ℝ)
     (hθ : ∀ a b, a ≠ b → ∀ m : ℤ, θ a - θ b ≠ m * (2*π)) :
-    ∃! γ : ℝ → Fin n → ℝ, (γ 0 = θ ∧ F n k γ) ∧ Conv n γ := by
+    ∃ γ : ℝ → Fin n → ℝ, (γ 0 = θ ∧ F n k γ ∧ Conv n γ) ∧
+      ∀ γ' : ℝ → Fin n → ℝ, γ' 0 = θ → F n k γ' → γ' = γ := by
   rw [eqT] at hk
   simp only [eqConv]
   exact main hn ((kappaSharp_pos hn).trans_le hk) (high_sharp hn hk) θ hθ
@@ -151,6 +154,18 @@ example (hn : 3 ≤ n) (hk : T n ≤ k) : (fun _ : Fin n => (0:ℝ)) ∈ Bad n k
   have h0 : (⟨0, by omega⟩ : Fin n) ≠ ⟨1, by omega⟩ := by
     simp [Fin.ext_iff]
   exact ⟨⟨0, by omega⟩, ⟨1, by omega⟩, h0, 0, by simp⟩
+
+-- Two labels that share a site at time 0 share a site at every time, at every k ≥ 0.
+example (hk : 0 ≤ k) (hγ : F n k γ) (a b : Fin n) (m : ℤ)
+    (h0 : γ 0 a - γ 0 b = m * (2*π)) (t : ℝ) : ∃ m' : ℤ, γ t a - γ t b = m' * (2*π) := by
+  have h := collide hk hγ a b ((cos_eq_one_iff _).mpr ⟨m, h0.symm⟩) t
+  obtain ⟨m', hm'⟩ := (cos_eq_one_iff _).mp h
+  exact ⟨m', hm'.symm⟩
+
+-- The hypothesis 0 < k carries weight: the inequality of the cut argument alone holds at k = 0.
+example : High 3 0 := by
+  unfold High
+  norm_num
 
 -- The space of initial points is not itself null.
 example (hn : 0 < n) : MeasureTheory.volume (univ : Set (Fin n → ℝ)) ≠ 0 := by

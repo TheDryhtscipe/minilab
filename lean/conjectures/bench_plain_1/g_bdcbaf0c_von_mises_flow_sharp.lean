@@ -1,8 +1,9 @@
 import conjectures.bench_plain_1.g_bdcbaf0c_von_mises_flow
 import conjectures.bench_plain_1.g_bdcbaf0c_von_mises_clump_threshold
 
-/-! The exceptional set of Part (c) at high concentration is exactly the set of
-initial points with two labels at one site. Thresholds as in doc-5wc. -/
+/-! For n ≥ 3 at high concentration, a gradient-flow trajectory converges to a
+regular polygon exactly when no two labels start at one site. Thresholds as in
+doc-5wc. -/
 noncomputable section
 open Real Set Filter Topology
 namespace Minilab.Conjectures.VonMisesCircle.Flow
@@ -44,34 +45,51 @@ theorem regular_distinct {q : Fin n → ℝ} (hq : IsEquispacedRotation n q) {a 
   · have : (n:ℤ) ≤ n * (m - kk i + kk j) := by nlinarith
     omega
 
-/-- Two labels that start at one site stay at one site. -/
+/-- Two labels that share a site at time 0 share a site at every time, before and after. -/
 theorem collide (hk : 0 ≤ k) (hγ : IsGradientFlow n k γ) (a b : Fin n)
-    (h0 : cos (γ 0 a - γ 0 b) = 1) {t : ℝ} (ht : 0 ≤ t) : cos (γ t a - γ t b) = 1 := by
+    (h0 : cos (γ 0 a - γ 0 b) = 1) (t : ℝ) : cos (γ t a - γ t b) = 1 := by
   set w : ℝ → ℝ := fun s => 1 - cos (γ s a - γ s b) with hw
   set w' : ℝ → ℝ := fun t => sin (γ t a - γ t b) * (push k (γ t) a - push k (γ t) b) with hw'
   have hwd : ∀ t, HasDerivAt w (w' t) t := gapD hγ a b
   set C : ℝ := π^2 / (n:ℝ) * lip k with hC
   have hbound : ∀ t, |w' t| ≤ C * w t := fun t => pair_bound hk (γ t) a b
-  have hu : ∀ t, HasDerivAt (fun s => w s * exp (-C * s))
-      (w' t * exp (-C * t) + w t * (exp (-C * t) * (-C * 1))) t := fun t =>
-    (hwd t).mul ((hasDerivAt_id' t).const_mul (-C)).exp
-  have hanti : Antitone fun s => w s * exp (-C * s) :=
-    antitone_of_deriv_nonpos (fun t => (hu t).differentiableAt) fun t => by
-      rw [(hu t).deriv]
-      have h1 := (abs_le.mp (hbound t)).2
-      have h2 := exp_pos (-C * t)
-      nlinarith
-  have h1 := hanti ht
-  simp only [mul_zero, exp_zero, mul_one] at h1
   have hw00 : w 0 = 0 := by
     simp only [hw]
     linarith
-  rw [hw00] at h1
   have h2 : w t ≤ 0 := by
-    by_contra hpos
-    rw [not_le] at hpos
-    have := mul_pos hpos (exp_pos (-C * t))
-    linarith
+    rcases le_total 0 t with ht | ht
+    · have hu : ∀ t, HasDerivAt (fun s => w s * exp (-C * s))
+          (w' t * exp (-C * t) + w t * (exp (-C * t) * (-C * 1))) t := fun t =>
+        (hwd t).mul ((hasDerivAt_id' t).const_mul (-C)).exp
+      have hanti : Antitone fun s => w s * exp (-C * s) :=
+        antitone_of_deriv_nonpos (fun t => (hu t).differentiableAt) fun t => by
+          rw [(hu t).deriv]
+          have h1 := (abs_le.mp (hbound t)).2
+          have h2 := exp_pos (-C * t)
+          nlinarith
+      have h1 := hanti ht
+      simp only [mul_zero, exp_zero, mul_one] at h1
+      rw [hw00] at h1
+      by_contra hpos
+      rw [not_le] at hpos
+      have := mul_pos hpos (exp_pos (-C * t))
+      linarith
+    · have hu : ∀ t, HasDerivAt (fun s => w s * exp (C * s))
+          (w' t * exp (C * t) + w t * (exp (C * t) * (C * 1))) t := fun t =>
+        (hwd t).mul ((hasDerivAt_id' t).const_mul C).exp
+      have hmono : Monotone fun s => w s * exp (C * s) :=
+        monotone_of_deriv_nonneg (fun t => (hu t).differentiableAt) fun t => by
+          rw [(hu t).deriv]
+          have h1 := (abs_le.mp (hbound t)).1
+          have h2 := exp_pos (C * t)
+          nlinarith
+      have h1 := hmono ht
+      simp only [mul_zero, exp_zero, mul_one] at h1
+      rw [hw00] at h1
+      by_contra hpos
+      rw [not_le] at hpos
+      have := mul_pos hpos (exp_pos (C * t))
+      linarith
   simp only [hw] at h2
   linarith [cos_le_one (γ t a - γ t b)]
 
@@ -87,10 +105,11 @@ theorem converges_iff (hn : 3 ≤ n) (hk : 0 < k) (h : High n k) (hγ : IsGradie
   have hc : Tendsto (fun t => cos (γ t a - γ t b)) atTop (𝓝 (cos (q a - q b))) :=
     (continuous_cos.tendsto _).comp (ha.sub hb)
   have he : (fun t => cos (γ t a - γ t b)) =ᶠ[atTop] fun _ => (1:ℝ) :=
-    eventually_atTop.mpr ⟨0, fun t ht => collide hk.le hγ a b hcos ht⟩
+    Eventually.of_forall fun t => collide hk.le hγ a b hcos t
   exact regular_distinct hq hab (tendsto_nhds_unique (hc.congr' he) tendsto_const_nhds)
 
-/-- The exceptional set, exactly. -/
+/-- Membership of the exceptional set: a trajectory starts there and two labels share
+a site. `bad_eq` removes the existence clause. -/
 theorem bad_iff (hn : 3 ≤ n) (hk : 0 < k) (h : High n k) (θ : Fin n → ℝ) :
     θ ∈ BadInitialSet n k ↔
       (∃ γ : ℝ → Fin n → ℝ, γ 0 = θ ∧ IsGradientFlow n k γ) ∧
@@ -104,12 +123,12 @@ theorem bad_iff (hn : 3 ≤ n) (hk : 0 < k) (h : High n k) (θ : Fin n → ℝ) 
   · rintro ⟨⟨γ, rfl, hγ⟩, a, b, hab, hcos⟩
     exact ⟨γ, rfl, hγ, fun hconv => (converges_iff hn hk h hγ).mp hconv a b hab hcos⟩
 
-/-- Part (c) at the threshold of doc-cn8 §2. -/
+/-- Part (c) for n ≥ 3 from the threshold of doc-cn8 §2. -/
 theorem part_c_sharp (hn : 3 ≤ n) (hk : kappaSharp n ≤ k) :
     MeasureTheory.volume (BadInitialSet n k) = 0 :=
   part_c hn ((kappaSharp_pos hn).trans_le hk) (high_sharp hn hk)
 
-/-- Part (c) from concentration of order n² log n. -/
+/-- Part (c) for n ≥ 3 from concentration of order n² log n. -/
 theorem part_c_log (hn : 3 ≤ n) (hk : 8/9 * (n:ℝ)^2 * log n ≤ k) :
     MeasureTheory.volume (BadInitialSet n k) = 0 := by
   have h3 : (3:ℝ) ≤ n := by exact_mod_cast hn

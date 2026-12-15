@@ -1,8 +1,9 @@
 import conjectures.bench_plain_1.g_bdcbaf0c_von_mises_flow_static
 
-/-! Part (c) of doc-ebz at high concentration. A gradient-flow trajectory whose
-labels start at distinct sites converges to a regular polygon. The exceptional
-initial points lie on countably many hyperplanes. -/
+/-! Part (c) of doc-ebz for n ≥ 3 at high concentration (`High n k` with k > 0).
+A gradient-flow trajectory whose labels start at distinct sites converges to a
+regular polygon. The exceptional initial points lie on countably many hyperplanes.
+Nothing here covers n = 2 or concentrations below the `High` threshold. -/
 noncomputable section
 open Real Set Filter Topology
 namespace Minilab.Conjectures.VonMisesCircle.Flow
@@ -616,7 +617,7 @@ theorem bad_subset (hn : 3 ≤ n) (hk : 0 < k) (h : High n k) :
   obtain ⟨m, hm⟩ := (cos_eq_one_iff _).mp hcos
   exact mem_iUnion.mpr ⟨a, mem_iUnion.mpr ⟨b, mem_iUnion.mpr ⟨m, hab, hm.symm⟩⟩⟩
 
-/-- Part (c) at high concentration. -/
+/-- Part (c) for n ≥ 3 at high concentration. -/
 theorem part_c (hn : 3 ≤ n) (hk : 0 < k) (h : High n k) :
     MeasureTheory.volume (BadInitialSet n k) = 0 := by
   refine MeasureTheory.measure_mono_null (bad_subset hn hk h) ?_
