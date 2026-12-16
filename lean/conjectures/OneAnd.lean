@@ -684,6 +684,100 @@ theorem finite_trace (A : Vec n →ₗ[Bit] Vec n) (b : Vec n)
 
 end FiniteTest
 
+
+section Delay
+variable (A : Vec n →ₗ[Bit] Vec n) (b : Vec n) (u v : Vec n →ₗ[Bit] Bit) (x : Vec n)
+
+/-- The genuine nonlinear emission, with neither input presumed free. -/
+def productAt (t : ℕ) : Bit :=
+  let y := (evolve A b u v)^[t] x
+  u y * v y
+
+lemma gate_formula (same : ∀ j, (u+v) (A^[j] b) = 0) (t : ℕ) :
+    productAt A b u v x t =
+      (1 + (u+v) (A^[t] x)) * u ((evolve A b u v)^[t] x) := by
+  have truth : ∀ a c : Bit, (1+(a+c))*a = a*c := by decide
+  rw [← invisible_until A b u v (u+v) t (fun j _ => same j) x, LinearMap.add_apply, truth]
+  rfl
+
+/-- The return to either input is a single pulse at lag d+1.
+Both arms can still see every emitted bit. -/
+structure Delay (d : ℕ) : Prop where
+  same : ∀ j, (u+v) (A^[j] b) = 0
+  pulse : ∀ j, u (A^[j] b) = if j = d then 1 else 0
+
+variable {d : ℕ}
+
+theorem delay_step (H : Delay A b u v d) (t : ℕ) :
+    productAt A b u v x (t + (d+1)) =
+      (1 + (u+v) (A^[t+(d+1)] x)) *
+        (u (A^[t+(d+1)] x) + productAt A b u v x t) := by
+  have tail (j : ℕ) : future A u (d+1) (A^[j] b) = 0 := by
+    rw [future_apply, ← Function.iterate_add_apply, H.pulse, ite_eq_right (by omega)]
+  have he := invisible_until A b u v (future A u (d+1)) t (fun j _ => tail j) x
+  rw [future_apply, future_apply, ← Function.iterate_add_apply] at he
+  have low : ∀ j < d, u (A^[j] b) = 0 := fun j hj => by
+    rw [H.pulse, ite_eq_right (by omega)]
+  rw [gate_formula A b u v x H.same, add_comm t (d+1),
+    Function.iterate_add_apply (evolve A b u v) (d+1) t,
+    Function.iterate_succ_apply _ d, invisible_until A b u v u d low,
+    transport, H.pulse d, ite_eq_left rfl, mul_one, he]
+  rfl
+
+/-- A suffix of a strided linear stream is zero iff the first min(n,len)
+entries vanish. Works even when A is singular. -/
+theorem suffix_test (h : Vec n →ₗ[Bit] Bit) (s r a len : ℕ) :
+    (∀ i < len, h (A^[s+(a+i)*r] x) = 0) ↔
+    (∀ i < min n len, h (A^[s+(a+i)*r] x) = 0) := by
+  constructor
+  · exact fun ht i hi => ht i (by omega)
+  · intro ht
+    by_cases short : len ≤ n
+    · rwa [min_eq_right short] at ht
+    rw [min_eq_left (by omega : n ≤ len)] at ht
+    have all := zero_test (V := Vec n) (m := n) (by simp [Vec, Bit, ZMod.card])
+      (fun i => h (A^[s+(a+i)*r] x)) (fun i => future A h (i*r))
+      (fun j => A^[s+(a+j)*r] x)
+      (fun i j => by
+        rw [future_apply, ← Function.iterate_add_apply,
+          show i*r+(s+(a+j)*r) = s+(a+(i+j))*r by ring]) ht
+    exact fun i _ => all i
+
+/-- Take a to be the start of the final run of zeros of the free XOR on
+one residue class. If the last XOR is one the product is zero directly.
+Otherwise the following strided sum uses only the linear trajectory. -/
+theorem delay_prediction (H : Delay A b u v d) (s a k : ℕ) (hs : s ≤ d)
+    (reset : ∀ j, a = j+1 → (u+v) (A^[s+j*(d+1)] x) = 1)
+    (clear : ∀ i < min n (k+1), (u+v) (A^[s+(a+i)*(d+1)] x) = 0) :
+    productAt A b u v x (s+(a+k)*(d+1)) =
+      ∑ i ∈ Finset.range (k+1), u (A^[s+(a+i)*(d+1)] x) := by
+  have quiet := (suffix_test A x (u+v) s (d+1) a (k+1)).mpr clear
+  clear clear
+  induction k with
+  | zero =>
+    rw [Finset.sum_range_one]
+    have beginRun := quiet 0 (by omega)
+    cases a with
+    | zero =>
+      have low : ∀ j < s, u (A^[j] b) = 0 := fun j hj => by
+        rw [H.pulse, ite_eq_right (by omega)]
+      rw [gate_formula A b u v x H.same, beginRun, add_zero, one_mul]
+      simpa using invisible_until A b u v u s low x
+    | succ j =>
+      have endRun := reset j rfl
+      have one : (1:Bit) + 1 = 0 := by decide
+      rw [Nat.add_zero, Nat.succ_mul, ← Nat.add_assoc s (j * (d+1)) (d+1)] at beginRun ⊢
+      rw [delay_step A b u v x H, beginRun, add_zero, one_mul,
+        gate_formula A b u v x H.same, endRun, one, zero_mul, add_zero]
+  | succ k ih =>
+    have endRun := quiet (k+1) (by omega)
+    have eq : s + (a + (k+1))*(d+1) = s + (a+k)*(d+1) + (d+1) := by ring
+    rw [eq] at endRun
+    rw [Finset.sum_range_succ, eq, delay_step A b u v x H, endRun, add_zero, one_mul,
+        ih (fun i hi => quiet i (by omega)), add_comm]
+
+end Delay
+
 #print axioms nor_truth
 #print axioms width
 #print axioms simulate
@@ -695,4 +789,7 @@ end FiniteTest
 #print axioms first_difference
 #print axioms equal_iff
 #print axioms finite_trace
+#print axioms delay_step
+#print axioms suffix_test
+#print axioms delay_prediction
 end OneAnd
