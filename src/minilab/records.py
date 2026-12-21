@@ -64,6 +64,7 @@ class Status(StrEnum):
     ambiguous = "ambiguous"
     killed = "killed"
     known = "known"
+    folklore = "folklore"
     trivial = "trivial"
     proved = "proved"
     survived = "survived"
@@ -74,6 +75,7 @@ FINAL_STATUSES: frozenset[Status] = frozenset(
     {
         Status.killed,
         Status.known,
+        Status.folklore,
         Status.proved,
         Status.trivial,
         Status.abandoned,
@@ -85,6 +87,7 @@ FINAL_STATUSES: frozenset[Status] = frozenset(
 
 class Stage(StrEnum):
     generator = "generator"
+    referee = "referee"
     encoding = "encoding"
     falsifier = "falsifier"
     literature = "literature"

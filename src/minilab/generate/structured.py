@@ -64,11 +64,13 @@ def cross_prompt(pair: Pair, abstracted: str, n: int, earlier: Sequence[str] = (
 {abstracted}
 
 Cross them: take a structure from one domain into the other, and state
-conjectures that would follow if it carried over. Each conjecture must use ideas
-from both domains. Prefer precise, checkable claims, such as inequalities,
-identities, or bounds, that are not already standard results. Give every
-assumption explicitly, and state the domain where the claim is meant to hold,
-because counterexamples are checked against them.
+conjectures that would follow if it carried over. Do not submit textbook bridges
+or claims whose 2-5 line proof already follows from the abstract mechanism;
+state only open or sharp-constant claims where a named obstruction blocks the
+known proof. Each conjecture must use ideas from both domains. Prefer precise,
+checkable claims, such as inequalities, identities, or bounds, that are not
+already standard results. Give every assumption explicitly, and state the domain
+where the claim is meant to hold, because counterexamples are checked against them.
 
 {earlier_section(earlier)}{json_instructions(n)}"""
 

@@ -32,8 +32,10 @@ of which bears on machine learning:
 
 Each conjecture must use ideas from both domains. Prefer precise, checkable
 claims, such as inequalities, identities, or bounds, that are not already
-standard results. Give every assumption explicitly, and state the domain where
-the claim is meant to hold, because counterexamples are checked against them.
+standard results or 2-5 line corollaries. Name the closest known result and the
+exact obstruction that blocks it. Give every assumption explicitly, and state
+the domain where the claim is meant to hold, because counterexamples are
+checked against them.
 
 {earlier_section(earlier)}{json_instructions(n)}"""
 

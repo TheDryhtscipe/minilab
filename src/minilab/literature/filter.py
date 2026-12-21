@@ -244,13 +244,44 @@ class _RawVerdict(BaseModel):
     matches: list[_RawMatch]
 
 
+def _canonical_hints(record: Record) -> tuple[list[str], str]:
+    """Return canonical terms from `Stage.referee` and the closest known theorem if recorded."""
+    terms: list[str] = []
+    closest = ""
+    ref = record.stages.get(Stage.referee)
+    if ref is not None:
+        raw_terms = ref.data.get("canonical_terms")
+        if isinstance(raw_terms, list):
+            terms = [t.strip() for t in raw_terms if isinstance(t, str) and t.strip()]
+        delta = ref.data.get("novelty_delta")
+        if isinstance(delta, dict):
+            ck = delta.get("closest_known")
+            if isinstance(ck, str) and ck.strip():
+                closest = ck.strip()
+    if not closest:
+        gen = record.stages.get(Stage.generator)
+        if gen is not None:
+            ck = gen.data.get("closest_known")
+            if isinstance(ck, str) and ck.strip():
+                closest = ck.strip()
+    return terms, closest
+
+
 def fallback_queries(record: Record) -> Queries:
-    """Queries made from the record's objects, for when the checker's cannot be read."""
+    """Queries made from canonical terms and objects, for when the checker's cannot be read."""
+    canonical_terms, _ = _canonical_hints(record)
     objects = [o for o in record.objects if o.strip()][:3] or [record.statement[:80]]
-    words = sorted((w for o in objects for w in re.findall(r"[A-Za-z]{4,}", o)), key=len)
+    arxiv = [[t] for t in canonical_terms[:MAX_QUERIES]]
+    if len(arxiv) < MAX_QUERIES:
+        arxiv.append(objects)
+    mathoverflow = canonical_terms[:MAX_QUERIES] or [" ".join(objects)]
+    words = sorted(
+        (w for o in [*canonical_terms, *objects] for w in re.findall(r"[A-Za-z]{4,}", o)),
+        key=len,
+    )
     return Queries(
-        arxiv=[objects],
-        mathoverflow=[" ".join(objects)],
+        arxiv=arxiv[:MAX_QUERIES],
+        mathoverflow=mathoverflow[:MAX_QUERIES],
         loogle=[f'"{words[-1]}"'] if words else [],
     )
 
@@ -284,11 +315,19 @@ def read_queries(text: str, record: Record) -> tuple[Queries, str]:
 
 def _record_text(record: Record) -> str:
     assumptions = "\n".join(f"  - {a}" for a in record.assumptions) or "  (none)"
+    canonical_terms, closest = _canonical_hints(record)
+    extra: list[str] = []
+    if canonical_terms:
+        extra.append(f"Canonical terms: {', '.join(canonical_terms)}")
+    if closest:
+        extra.append(f"Closest known: {closest}")
+    extra_block = ("\n" + "\n".join(extra)) if extra else ""
     return (
         f"Statement: {record.statement}\n"
         f"Objects: {', '.join(record.objects)}\n"
         f"Assumptions:\n{assumptions}\n"
         f"Domain of validity: {record.domain_of_validity}\n"
+        f"{extra_block}\n"
     )
 
 
@@ -347,8 +386,9 @@ else. If nothing bears on it, answer {{"matches": []}}."""
 # --- candidates ---
 
 
-def _terms(record: Record) -> set[str]:
-    text = " ".join([record.statement, *record.objects]).lower()
+def record_terms(record: Record) -> set[str]:
+    canonical_terms, closest = _canonical_hints(record)
+    text = " ".join([record.statement, *record.objects, *canonical_terms, closest]).lower()
     return set(re.findall(r"[a-z]{4,}", text))
 
 
@@ -381,7 +421,9 @@ def _paper_candidate(
     if rank < PDF_PAPERS:
         try:
             text = pdf_text(paper.pdf_url, client=client, cache_dir=cache_dir)
-            sections.append(Section(label="From the PDF", text=excerpt(text, _terms(record))))
+            sections.append(
+                Section(label="From the PDF", text=excerpt(text, record_terms(record)))
+            )
             notes.append(f"PDF: {paper.pdf_url}")
         except SourceUnavailable as exc:
             notes.append(f"PDF not read: {exc}")

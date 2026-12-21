@@ -235,7 +235,7 @@ def memory_content(
 
 def start(root: Path, m: RunManifest, settings: DriverSettings | None = None) -> RecordStore:
     store = RecordStore(root)
-    start_run(store, m, settings or DriverSettings(conjectures_per_family=1))
+    start_run(store, m, settings or DriverSettings(conjectures_per_family=1, referee=True))
     return store
 
 
@@ -249,6 +249,7 @@ def test_stage_order_matches_spec(tmp_path: Path) -> None:
     # falsifier runs").
     assert STAGE_ORDER == (
         Stage.generator,
+        Stage.referee,
         Stage.encoding,
         Stage.falsifier,
         Stage.literature,
@@ -258,7 +259,11 @@ def test_stage_order_matches_spec(tmp_path: Path) -> None:
         Stage.scorer,
         Stage.queue,
     )
-    store = start(tmp_path, manifest(pairs=(PAIR, OTHER), families=(Family.claude, Family.codex)))
+    store = start(
+        tmp_path,
+        manifest(pairs=(PAIR, OTHER), families=(Family.claude, Family.codex)),
+        DriverSettings(referee=True),
+    )
     stages = FakeStages()
     result = drive(
         store, RUN, runners=stages.runners(), generator=FakeGenerator(["survive", "proved"])
@@ -286,7 +291,12 @@ def test_record_stops_at_first_final_status(tmp_path: Path) -> None:
     )
     by_outcome = {r.statement.removeprefix("outcome:"): r for r in store.list(RUN)}
     assert set(by_outcome) == {"kill", "known", "trivial"}
-    assert list(by_outcome["kill"].stages) == [Stage.generator, Stage.encoding, Stage.falsifier]
+    assert list(by_outcome["kill"].stages) == [
+        Stage.generator,
+        Stage.referee,
+        Stage.encoding,
+        Stage.falsifier,
+    ]
     assert by_outcome["known"].status is Status.known
     assert Stage.formaliser not in by_outcome["known"].stages
     assert by_outcome["trivial"].status is Status.trivial
@@ -308,9 +318,13 @@ def test_next_stage() -> None:
         instance_family="f",
         provenance=Provenance(family=Family.claude, model="m", prompt_hash="h"),
     )
-    assert next_stage(record) is Stage.encoding
+    assert next_stage(record) is Stage.referee
+    refereed = record.model_copy(update={"stages": {Stage.referee: out()}})
+    assert next_stage(refereed) is Stage.encoding
+    assert next_stage(record, referee=False) is Stage.encoding
     encoded = record.model_copy(update={"stages": {Stage.encoding: out()}})
     assert next_stage(encoded) is Stage.falsifier
+    assert next_stage(encoded, referee=True) is Stage.falsifier
     ambiguous = encoded.model_copy(update={"status": Status.ambiguous})
     assert next_stage(ambiguous) is None
     untestable = record.model_copy(update={"status": Status.untestable})
@@ -322,7 +336,7 @@ def test_next_stage() -> None:
     survived = record.model_copy(
         update={
             "status": Status.survived,
-            "stages": {s: out() for s in RECORD_STAGES[:3]},
+            "stages": {s: out() for s in RECORD_STAGES[:4]},
         }
     )
     assert next_stage(survived) is Stage.formaliser
@@ -333,7 +347,11 @@ def test_next_stage() -> None:
 
 def test_run_resume_after_failure(tmp_path: Path) -> None:
     # Only Claude generates, so the run's three batches are Claude's, one per pair.
-    store = start(tmp_path, manifest(pairs=(PAIR, OTHER, THIRD), families=FAMILIES))
+    store = start(
+        tmp_path,
+        manifest(pairs=(PAIR, OTHER, THIRD), families=FAMILIES),
+        DriverSettings(referee=True),
+    )
     stages = FakeStages()
     generator = FakeGenerator(["survive", "proved", "survive"], fail_first={THIRD})
     runners = stages.runners()
