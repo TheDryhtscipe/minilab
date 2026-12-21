@@ -103,6 +103,8 @@ class Role(Enum):
     """
 
     generate = "generate"
+    referee = "referee"
+    referee_verify = "referee_verify"
     encode = "encode"
     reformulate = "reformulate"
     mechanism = "mechanism"
@@ -121,6 +123,8 @@ class Role(Enum):
 
 ROLE_STAGE: dict[Role, Stage] = {
     Role.generate: Stage.generator,
+    Role.referee: Stage.referee,
+    Role.referee_verify: Stage.referee,
     Role.encode: Stage.encoding,
     Role.reformulate: Stage.falsifier,
     Role.mechanism: Stage.falsifier,

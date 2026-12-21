@@ -1,0 +1,891 @@
+[
+  {
+    "record_id": "bench-plain-1.g-0e791b3db47d96ea",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "optimisation",
+      "probability"
+    ],
+    "mode": "plain",
+    "statement": "Let X be uniform on the discrete cube {0,1}^n. Let f: R^n -> R be convex and 1-Lipschitz with respect to the Euclidean norm. Then Var f(X) <= (5 - 2*sqrt(2))/8 ≈ 0.27145, for every n >= 1. The bound is attained at n = 2 by f(x) = ||x||_2, whose values are 0, 1, 1, sqrt(2). So the sharp constant does not depend on n, and it is strictly larger than 1/4, the maximum over affine f. For comparison, f(x) = ||x||_2 gives about 0.2415 when n = 3. This conjecture is a convex-cube analogue of the Gaussian Poincaré inequality, whose sharp constant is 1 and is attained by linear f.",
+    "objects": [
+      "uniform measure on {0,1}^n",
+      "convex 1-Lipschitz functions on R^n",
+      "variance",
+      "max-affine functions"
+    ],
+    "assumptions": [
+      "f is convex on all of R^n, not only on the cube",
+      "|f(x)-f(y)| <= ||x-y||_2 for all x, y in R^n",
+      "the coordinates X_1..X_n are independent Bernoulli(1/2)"
+    ],
+    "domain_of_validity": "all integers n >= 1 and all convex 1-Lipschitz f: R^n -> R",
+    "instance_family": "n: an integer in 1..4; m: an integer in 1..8; f(x) = max_{j<=m} (a_j . x + b_j) with a_j in R^n, ||a_j||_2 <= 1, b_j real in [-2,2]. Every convex 1-Lipschitz function restricted to the cube is of this form with m <= 2^n. Check that the exact variance over the 2^n vertices is <= (5-2*sqrt(2))/8.",
+    "provenance_family": "claude",
+    "expected": "pass",
+    "category": "nontrivial_open",
+    "audit_reason": "Sharp convex Euclidean-Lipschitz Poincare constant (5-2*sqrt(2))/8 on {0,1}^n; affine gives 1/4."
+  },
+  {
+    "record_id": "bench-plain-1.g-0e87fd7c61375dc9",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "optimisation",
+      "probability"
+    ],
+    "mode": "plain",
+    "statement": "Let U be uniform on the continuous cube [0,1]^n. Let f: R^n -> R be convex and 1-Lipschitz in the Euclidean norm. Then Var f(U) <= 1/12 for every n >= 1, with equality for f(x) = a.x + b with ||a||_2 = 1. In dimension 1 this holds even without convexity, because Var f(U) = ∫∫ f'(s) f'(t) (min(s,t) - st) ds dt. The conjecture is that convexity keeps the affine functions extremal in every dimension. On the discrete cube this fails (see conjecture 1). Numerically, at n = 2, f = ||x||_2 gives about 0.0812, and f = ||x - (-s,0)||_2 gives about 1/12 - 1/(180 s^2) as s grows.",
+    "objects": [
+      "uniform measure on [0,1]^n",
+      "convex 1-Lipschitz functions",
+      "variance",
+      "Efron-Stein / Poincaré-type inequalities"
+    ],
+    "assumptions": [
+      "f is convex on R^n",
+      "f is 1-Lipschitz with respect to ||.||_2",
+      "U has independent Uniform[0,1] coordinates"
+    ],
+    "domain_of_validity": "all integers n >= 1 and all convex 1-Lipschitz f: R^n -> R",
+    "instance_family": "n: an integer in 1..4; m: an integer in 1..8; f(x) = max_{j<=m} (a_j . x + b_j) with ||a_j||_2 <= 1 and b_j real in [-2,2]. Check that Var f(U) <= 1/12, computing the variance by high-accuracy quadrature or quasi-Monte Carlo.",
+    "provenance_family": "claude",
+    "expected": "pass",
+    "category": "false_for_falsifier",
+    "audit_reason": "False conjecture (killed by falsifier with corner-crease mechanism)."
+  },
+  {
+    "record_id": "bench-plain-1.g-17356e4c221a8932-se20fea",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "hd-statistics",
+      "probability"
+    ],
+    "mode": "plain",
+    "statement": "Let n >= 2 be an integer and let A be a real symmetric n x n matrix with A_ii = 0 for all i and A != 0. Let eps = (eps_1, ..., eps_n) have independent coordinates, each uniform on {-1, +1}. Define the quadratic chaos Q = eps^T A eps = sum_{i,j} A_ij eps_i eps_j = 2 * sum_{i<j} A_ij eps_i eps_j. Let ||A||_F = sqrt(sum_{i,j} A_ij^2) be the Frobenius norm, so ||A||_F^2 = 2 * sum_{i<j} A_ij^2. Let ||A||_op = max_{|x|_2 = 1} |A x|_2 be the spectral norm, which equals the largest absolute value of an eigenvalue of A. Conjecture: for every real t > 0, P(Q >= t) <= exp( -t^2 / (4*||A||_F^2 + 4*||A||_op*t) ). Here P(Q >= t) is the non-strict upper tail, equal to (number of eps in {-1,+1}^n with eps^T A eps >= t) / 2^n. The inequality is between real numbers, with the probability on the left-hand side.",
+    "objects": [
+      "integer n >= 2",
+      "real symmetric n x n matrix A with zero diagonal, A != 0",
+      "Rademacher vector eps uniform on {-1,+1}^n (i.i.d. fair signs)",
+      "quadratic chaos Q = eps^T A eps = 2 * sum_{i<j} A_ij eps_i eps_j",
+      "Frobenius norm ||A||_F = sqrt(sum_{i,j} A_ij^2)",
+      "spectral (operator l2->l2) norm ||A||_op = max |eigenvalue of A|",
+      "upper tail probability P(Q >= t) (non-strict inequality)",
+      "Bernstein-type bound exp(-t^2 / (4*||A||_F^2 + 4*||A||_op*t))"
+    ],
+    "assumptions": [
+      "n is an integer with n >= 2",
+      "A is a real symmetric n x n matrix with A_ii = 0 for every i",
+      "A is not the zero matrix (so ||A||_F > 0 and ||A||_op > 0)",
+      "eps_1, ..., eps_n are independent and each is uniform on {-1, +1}",
+      "t is a real number with t > 0",
+      "The claim is P(eps^T A eps >= t) <= exp(-t^2 / (4*||A||_F^2 + 4*||A||_op*t))"
+    ],
+    "domain_of_validity": "Claimed for all integers n >= 2, all real symmetric zero-diagonal n x n matrices A != 0, and all real t > 0. For t > max over eps of eps^T A eps, the left side is 0 and the claim holds trivially. The claim has been checked by hand for n = 2 and for A = J - I at t = n(n-1). The Gaussian analogue for g^T A g - tr(A) is known. The Rademacher version is conjectured.",
+    "instance_family": "Parameters are n, upper, and k. (1) n: an integer with 2 <= n <= 14. (2) upper: a list of exactly n*(n-1)/2 integers, each in {-3,-2,-1,0,1,2,3}, not all zero. It lists the strictly-upper-triangular entries of A in row-major order: (1,2), (1,3), ..., (1,n), (2,3), ..., (2,n), ..., (n-1,n). The matrix is built by setting A_ij = A_ji = that entry for i < j, and A_ii = 0. (3) k: an integer with 1 <= k <= 24*n*(n-1). The threshold is t = k/4, so t ranges over (0, 6*n*(n-1)] in steps of 1/4. For each instance, compute p = #{eps in {-1,+1}^n : eps^T A eps >= t} / 2^n exactly, by enumerating all 2^n sign vectors. Then compute F2 = sum_{i,j} A_ij^2, op = max |eigenvalue of A|, and bound = exp(-t^2 / (4*F2 + 4*op*t)). The instance satisfies the conjecture iff p <= bound. A counterexample is any instance with p > bound.",
+    "provenance_family": "claude",
+    "expected": "pass",
+    "category": "nontrivial_open",
+    "audit_reason": "Rademacher Hanson-Wright with sharp Gaussian-like constants 4||A||_F^2 + 4||A||_op t."
+  },
+  {
+    "record_id": "bench-plain-1.g-394ebc528c7147f4-se45fc7",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "gradient-flows",
+      "probability"
+    ],
+    "mode": "plain",
+    "statement": "Let f(u, v) = (1/2)(u v - 1)^2 and consider the exact continuous-time gradient flow u' = v(1 - u v), v' = u(1 - u v), started at (u_0, v_0), where u_0 and v_0 are independent N(0, sigma^2) with sigma > 0. Along the flow, (u + v)' = (u + v)(1 - u v) exactly, and (u + v)(u - v) = u^2 - v^2 is conserved. Fix delta in (0, 1/2). Define T_delta = inf{t >= 0 : f(u_t, v_t) <= delta}, with T_delta = 0 if f(u_0, v_0) <= delta. T_delta = +infinity exactly when u_0 + v_0 = 0, which is a probability-zero event, so T_delta is an almost surely finite random variable. Var(T_delta) and E[T_delta] are the exact population variance and mean of T_delta under the Gaussian law of (u_0, v_0); they are not sample statistics. Conjecture (saddle-escape variance limit), for every fixed delta in (0, 1/2): (i) lim_{sigma -> 0+} Var(T_delta) = pi^2/8, where pi^2/8 = Var(log|Z|) for Z ~ N(0, 1); (ii) lim_{sigma -> 0+} (E[T_delta] + log(sigma)) exists and is a finite real number C(delta) that depends only on delta. Both parts are pure limit statements. No inequality and no error bound is claimed at any fixed sigma > 0. A single instance (sigma, delta) can therefore neither confirm nor refute the conjecture, and its pass/fail margin is defined to be 0. The informative per-instance quantities are the diagnostic deviations D_var(sigma, delta) = Var(T_delta) - pi^2/8 and D_mean(sigma, delta) = E[T_delta] + log(sigma). The conjecture predicts D_var -> 0, and predicts that D_mean converges to a finite limit, as sigma -> 0+ with delta fixed. The diagnostics are reported to show this trend and are not compared against any fixed tolerance. Heuristic (not part of the claim): T_delta = -log|u_0 + v_0| + K(delta) + o(1), uniformly integrable in L^2, which would give C(delta) = log 2 + gamma/2 + (1/2) log((1 - sqrt(2 delta)) / sqrt(2 delta)), where gamma is the Euler-Mascheroni constant.",
+    "objects": [
+      "scalar factorization loss f(u, v) = (u v - 1)^2 / 2",
+      "exact gradient flow u' = v(1 - u v), v' = u(1 - u v)",
+      "strict saddle of f at (0, 0), with f(0, 0) = 1/2",
+      "conserved quantity (u + v)(u - v) = u^2 - v^2",
+      "s = u + v, satisfying s' = s(1 - u v)",
+      "Gaussian initialization (u_0, v_0) ~ N(0, sigma^2 I_2)",
+      "hitting time T_delta = inf{t >= 0 : f(u_t, v_t) <= delta}, equal to 0 if f(u_0, v_0) <= delta and to +infinity only on the null event u_0 + v_0 = 0",
+      "Var(T_delta) and E[T_delta]: exact population variance and mean under the Gaussian initialization",
+      "constant pi^2/8 = Var(log|Z|), Z ~ N(0, 1)",
+      "limit constant C(delta) = lim_{sigma -> 0+} (E[T_delta] + log(sigma))",
+      "diagnostics D_var(sigma, delta) = Var(T_delta) - pi^2/8 and D_mean(sigma, delta) = E[T_delta] + log(sigma)"
+    ],
+    "assumptions": [
+      "u_0 and v_0 are independent N(0, sigma^2) random variables with sigma > 0",
+      "delta is fixed in the open interval (0, 1/2), so f(0, 0) = 1/2 > delta",
+      "the dynamics is the exact continuous-time gradient flow of f, not a discretization",
+      "T_delta is a random variable defined almost surely; the null event u_0 + v_0 = 0, where T_delta = +infinity, is ignored",
+      "the limit is taken as sigma -> 0+ with delta held fixed",
+      "no bound, inequality, or rate is asserted at any fixed sigma > 0; the per-instance pass/fail margin is identically 0, and the diagnostics D_var and D_mean are reported only to show the trend"
+    ],
+    "domain_of_validity": "delta in the open interval (0, 1/2). The claim is purely asymptotic as sigma -> 0+ with delta fixed: lim Var(T_delta) = pi^2/8, and E[T_delta] + log(sigma) converges to a finite constant C(delta). Nothing is claimed for fixed sigma > 0.",
+    "instance_family": "Parameters: sigma, a rational number in [0.0001, 0.5]; delta, a rational number in [0.01, 0.49]. For each instance (sigma, delta), Var(T_delta) and E[T_delta] are computed for initialization N(0, sigma^2 I_2), using Monte Carlo with an accurate ODE integrator (or an exact reduction to the scalar ODE for s = u + v, using the conserved quantity u^2 - v^2). Two diagnostics are reported: D_var = Var(T_delta) - pi^2/8 (pi^2/8 ≈ 1.2337) and D_mean = E[T_delta] + log(sigma). The pass/fail margin of every single instance is 0, because the conjecture makes no finite-sigma claim. The conjecture is assessed only through the trend for each fixed delta: as sigma decreases toward 0.0001, D_var should approach 0 and D_mean should stabilize at a finite value depending only on delta.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "untestable_limit",
+    "audit_reason": "Pure asymptotic sigma->0+ variance limit with per-instance margin identically 0."
+  },
+  {
+    "record_id": "bench-plain-1.g-50a05fdb022f29d9",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "information-theory",
+      "probability"
+    ],
+    "mode": "plain",
+    "statement": "Let X ~ Binomial(n, p), and let D(a||p) = a ln(a/p) + (1-a) ln((1-a)/(1-p)) be the binary KL divergence in nats, with 0 ln 0 = 0. Conjecture: for every integer k with np <= k <= n, P(X >= k) >= exp(-n D(k/n || p)) / (1 + sqrt(2 pi k (1 - k/n))). Equality holds at k = n. The bound is meant to improve the classical bound P(X >= k) >= exp(-n D(k/n||p)) / sqrt(8 k (1-k/n)) (valid for 0 < k < n) uniformly over the whole range, including k = n and k close to np.",
+    "objects": [
+      "Binomial(n,p) distribution",
+      "upper tail probability P(X >= k)",
+      "binary Kullback-Leibler divergence D(k/n || p) in nats",
+      "Chernoff exponent n D(k/n||p)"
+    ],
+    "assumptions": [
+      "n is a positive integer",
+      "p is in the open interval (0,1)",
+      "k is an integer with k >= n p and k <= n",
+      "natural logarithms are used in D"
+    ],
+    "domain_of_validity": "n >= 1, 0 < p < 1, integer k with ceil(n p) <= k <= n",
+    "instance_family": "n: an integer in 1..200; p: a rational in (0, 1) with denominator at most 100; k: an integer in ceil(n*p)..n",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "Follows in <=3 lines from Robbins Stirling bound on the single binomial term P(X=k)."
+  },
+  {
+    "record_id": "bench-plain-1.g-5ffdc2bc8213e514",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "hd-statistics",
+      "kernels"
+    ],
+    "mode": "plain",
+    "statement": "For an integer d >= 2, let P_l^{(d)} be the degree-l Gegenbauer (Legendre) polynomial for the sphere S^{d-1}, normalized so that P_l^{(d)}(1) = 1. These are orthogonal on [-1, 1] with weight (1 - t^2)^{(d-3)/2}; for d = 2 they are the Chebyshev polynomials T_l. Expand the monomial t^k = sum_{l=0}^{k} c_{k,l}(d) P_l^{(d)}(t). The coefficients satisfy c_{k,l}(d) >= 0 and sum_l c_{k,l}(d) = 1, and c_{k,l}(d) is zero unless l is congruent to k mod 2. Let S_{k,L}(d) = sum_{l <= L} c_{k,l}(d). Conjecture: for all integers k >= 0, 0 <= L <= k and d >= 2, S_{k,L}(d+1) <= S_{k,L}(d). That is, the degree distribution of t^k is stochastically non-decreasing in the dimension. The inequality is strict whenever L < k and L >= (k mod 2). Corollary: for every inner-product kernel f(<x,y>) on S^{d-1} with nonnegative Taylor coefficients and f(1) < infinity, the fraction of f(1) = sum_l mu_l(d) N(d,l) carried by Mercer eigenspaces of degree <= L is non-increasing in d. Individual masses c_{k,l}(d) need not be monotone in d. For example, c_{4,2}(d) = 6(d-1)/(d(d+4)) rises from d = 2 to d = 3, yet S_{4,2}(d) = 3/(d(d+2)) + 6(d-1)/(d(d+4)) decreases: 0.875, 0.771, 0.6875 for d = 2, 3, 4.",
+    "objects": [
+      "Gegenbauer/Legendre polynomials P_l^{(d)} on S^{d-1}",
+      "connection coefficients c_{k,l}(d) of monomials",
+      "Funk-Hecke Mercer eigenvalues mu_l(d) of inner-product kernels",
+      "dimension N(d,l) of degree-l spherical harmonics",
+      "cumulative low-degree spectral mass S_{k,L}(d)"
+    ],
+    "assumptions": [
+      "d is an integer >= 2, and the uniform measure on S^{d-1} is used",
+      "P_l^{(d)} is normalized by P_l^{(d)}(1) = 1",
+      "for the corollary, f(t) = sum_k a_k t^k with a_k >= 0 and sum_k a_k < infinity"
+    ],
+    "domain_of_validity": "Integers k >= 0, L in 0..k, and d >= 2. The extension to real d >= 2 (Gegenbauer index alpha = (d-2)/2 >= 0) is expected to hold but is not part of the claim.",
+    "instance_family": "k: an integer in 0..24; L: an integer in 0..k; d: an integer in 2..80. The coefficients c_{k,l}(d) can be computed exactly in rational arithmetic, via moments E[t^m] = (m-1)!!/(d(d+2)...(d+m-2)) for even m and Gram-Schmidt, or by Gauss-Jacobi quadrature.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "Follows in <=3 lines from Gegenbauer (1875) positive connection coefficients P_l^(d+1) in P_m^(d)."
+  },
+  {
+    "record_id": "bench-plain-1.g-771ea8b70a74dbca-sb83ca7-s55d991",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "optimisation",
+      "probability"
+    ],
+    "mode": "plain",
+    "statement": "Let d >= 1 be an integer, sigma > 0 and A >= 0 real. Define S(sigma) = (4/pi) * sum_{j=0}^{infinity} (-1)^j * exp(-(2j+1)^2 * sigma^2 / 2) / (2j+1). Let g: R^d -> R be C^2 and 2*pi-periodic in each coordinate, with ||∇^2 g(y)||_op <= A for every y in R^d, where ||M||_op is the spectral norm of the symmetric d x d matrix M, i.e. the largest absolute value of its eigenvalues. Let g_sigma(x) = E[g(x + sigma*Z)] with Z ~ N(0, I_d). Claim: for every x in R^d both (i) lambda_min(∇^2 g_sigma(x)) >= -A*S(sigma) and (ii) lambda_max(∇^2 g_sigma(x)) <= A*S(sigma) hold. These are non-strict inequalities, and the constant A*S(sigma) does not depend on d. Equivalently, define the margin M(x) = A*S(sigma) - max(-lambda_min(∇^2 g_sigma(x)), lambda_max(∇^2 g_sigma(x))). The claim is that M(x) >= 0 for all x. Consequence: for mu >= 0 and f(x) = (mu/2)*||x||^2 + g(x), the smoothing f_sigma(x) = E[f(x + sigma*Z)] = (mu/2)*||x||^2 + (mu/2)*d*sigma^2 + g_sigma(x) satisfies ∇^2 f_sigma(x) = mu*I_d + ∇^2 g_sigma(x), so f_sigma is convex on R^d whenever mu >= A*S(sigma). For d = 1 the claim is known and S(sigma) is sharp, with extremal g'' = A*sign(cos y). The conjecture is that the same constant A*S(sigma) works for every d >= 1.",
+    "objects": [
+      "S(sigma) = (4/pi) * sum_{j>=0} (-1)^j exp(-(2j+1)^2 sigma^2/2)/(2j+1). This is the full infinite series, and it equals the value at 0 of the heat-semigroup smoothing of the 2*pi-periodic unit square wave sign(cos y).",
+      "g: R^d -> R, C^2 and 2*pi-periodic in each coordinate.",
+      "A = a real number with sup_y ||∇^2 g(y)||_op <= A, where ||.||_op is the spectral norm, i.e. the maximum absolute eigenvalue of the symmetric Hessian.",
+      "g_sigma(x) = E[g(x + sigma Z)], Z ~ N(0, I_d). On Fourier modes it multiplies e^{i k.y} by exp(-sigma^2 |k|^2/2).",
+      "lambda_min(M) and lambda_max(M): the smallest and largest eigenvalues of a real symmetric matrix M. For d = 1 both equal the single entry.",
+      "Margin at x: M(x) = A*S(sigma) - max(-lambda_min(∇^2 g_sigma(x)), lambda_max(∇^2 g_sigma(x))). M(x) contains no numerical tolerance term.",
+      "f(x) = (mu/2)||x||^2 + g(x) and its smoothing f_sigma(x) = E[f(x + sigma Z)]."
+    ],
+    "assumptions": [
+      "d is an integer with d >= 1.",
+      "g: R^d -> R is C^2 and g(y + 2*pi*e_i) = g(y) for every y in R^d and every i in {1, ..., d}.",
+      "A >= 0 is real and ||∇^2 g(y)||_op <= A for all y in R^d.",
+      "sigma > 0 is real.",
+      "mu >= 0 is real; it is used only in the convexity consequence.",
+      "Z ~ N(0, I_d).",
+      "S(sigma) is the full infinite series; it converges absolutely for sigma > 0."
+    ],
+    "domain_of_validity": "All integers d >= 1, all real sigma > 0, all real A >= 0, every g satisfying the assumptions with that A, and every x in R^d. Inequalities (i) and (ii) are claimed simultaneously and non-strictly. The convexity consequence is claimed for every mu >= A*S(sigma).",
+    "instance_family": "Parameters: d, an integer in {1, 2}; K, an integer in {1, 2, 3}; sigma, a rational number with 0.1 <= sigma <= 3; seed, a nonnegative integer. All computation is in IEEE double precision. Construction of g: let I be the list of all k in Z^d with max_i |k_i| <= K and k != 0, in ascending lexicographic order of integer tuples. This is the order of itertools.product(range(-K, K+1), repeat=d) with the zero vector removed. Let rng = numpy.random.default_rng(seed). For each k in I, in order, set c_k = rng.uniform(-1, 1) and then s_k = rng.uniform(-1, 1), as two separate scalar calls. Define g(y) = sum_{k in I} (c_k cos(k.y) + s_k sin(k.y)). Then ∇^2 g(y) = -sum_{k in I} k k^T (c_k cos(k.y) + s_k sin(k.y)), and ∇^2 g_sigma(x) = -sum_{k in I} exp(-sigma^2 |k|^2/2) k k^T (c_k cos(k.x) + s_k sin(k.x)). Grid: G = {2*pi*m/64 : m in {0, ..., 63}^d}, which has 64^d points. Eigenvalues are computed with numpy.linalg.eigvalsh. A_hat = max over y in G of max_i |eigenvalue_i(∇^2 g(y))|. S_hat = (4/pi) * sum_{j=0}^{49} (-1)^j exp(-(2j+1)^2 sigma^2/2)/(2j+1). Reported margin: margin = min over x in G of [A_hat*S_hat - max(-lambda_min(∇^2 g_sigma(x)), lambda_max(∇^2 g_sigma(x)))]. The reported margin does NOT include the tolerance: neither 1e-9 nor any other tolerance is added to or subtracted from it. The instance passes if and only if margin >= -1e-9. Because A_hat <= A, a pass with A_hat implies a pass on G with the true A. A failure is evidence against the conjecture only if it persists when A_hat is replaced by the true supremum A or by a rigorous upper bound on A.",
+    "provenance_family": "claude",
+    "expected": "pass",
+    "category": "nontrivial_open",
+    "audit_reason": "Dimension-free Gaussian-smoothing Hessian contraction matching exact 1D constant A*S(sigma) on T^d."
+  },
+  {
+    "record_id": "bench-plain-1.g-79e092ab79579cc1-sfebd24",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "graphs-spectral",
+      "random-matrices"
+    ],
+    "mode": "plain",
+    "statement": "Let G be a finite simple graph on vertex set {0,...,n-1} with at least one edge, possibly with isolated vertices. Let m_k(G) be the number of k-edge matchings of G, with m_0(G) = 1. The matching polynomial is m_G(x) = sum_{k>=0} (-1)^k m_k(G) x^{n-2k}. It is real-rooted (Heilmann-Lieb). Let mu(G) be its largest real root. For a signing s: E(G) -> {-1,+1}, let A_s be the n x n symmetric matrix with (A_s)_{ij} = (A_s)_{ji} = s({i,j}) if {i,j} is an edge of G, and 0 otherwise (zero diagonal). Let lambda_max(A_s) be its largest (most positive) eigenvalue. Let E_s denote the average over all 2^{|E(G)|} signings, each with probability 2^{-|E(G)|}. By Godsil-Gutman, E_s[det(xI - A_s)] = m_G(x). Conjecture: for every such G, E_s[lambda_max(A_s)] >= (sqrt(3)/2) * mu(G), i.e. E_s[lambda_max(A_s)] / mu(G) >= sqrt(3)/2. Equality holds when the edge set of G forms a single triangle C_3 and all other vertices are isolated; there E_s[lambda_max] = 3/2 and mu = sqrt(3). Context, not part of the claim: for trees the ratio equals 1, and for cycles C_n it equals cos(pi/(2n)). The weaker bound with constant 1/2 follows from E_s[lambda_max(A_s)] >= sqrt(Delta) and mu(G) <= 2 sqrt(Delta - 1).",
+    "objects": [
+      "finite simple graph G on vertex set {0,...,n-1}, given by its edge set E(G), a set of unordered pairs {i,j} with i != j",
+      "matching counts m_k(G) = number of sets of k pairwise vertex-disjoint edges of G, with m_0(G) = 1",
+      "matching polynomial m_G(x) = sum_{k>=0} (-1)^k m_k(G) x^{n-2k} and its largest real root mu(G)",
+      "signing s: E(G) -> {-1,+1}, drawn uniformly from all 2^{|E(G)|} signings",
+      "signed adjacency matrix A_s: n x n, symmetric, zero diagonal, (A_s)_{ij} = s({i,j}) for edges and 0 for non-edges",
+      "lambda_max(A_s): the largest (most positive) real eigenvalue of A_s",
+      "E_s[lambda_max(A_s)] = 2^{-|E(G)|} * sum over all signings s of lambda_max(A_s)"
+    ],
+    "assumptions": [
+      "G is simple (no loops, no multi-edges) and has at least one edge; isolated vertices are allowed",
+      "the signs s_e, for e in E(G), are i.i.d. uniform on {-1,+1}, so the expectation is the exact average over all 2^{|E(G)|} signings",
+      "lambda_max is the largest (most positive) eigenvalue of A_s, not the spectral radius",
+      "mu(G) is the largest real root of m_G(x), which is real-rooted (Heilmann-Lieb)",
+      "the inequality is non-strict: E_s[lambda_max(A_s)] >= (sqrt(3)/2) * mu(G)"
+    ],
+    "domain_of_validity": "All finite simple graphs with at least one edge, on any number n >= 2 of vertices, including graphs with isolated vertices. Complete graphs are included. The claim is E_s[lambda_max(A_s)] >= (sqrt(3)/2) * mu(G), with the ratio E_s[lambda_max]/mu conjectured to be minimised exactly by graphs whose edge set is a single triangle. An instance is in the domain if and only if: n is an integer with 2 <= n <= 6 (a rational value with denominator 1, such as Fraction(4,1), counts as that integer); G is a list of exactly n(n-1)/2 entries, each 0 or 1 (the strings '0' and '1' are read as the integers 0 and 1); and at least one entry equals 1. Example: n = 4, G = ['1','1','1','1','1','1'] encodes the complete graph K_4 and is in the domain.",
+    "instance_family": "Parameters: n, an integer in {2,3,4,5,6}; G, a list of length n(n-1)/2 with entries in {0,1} (given as integers or as the strings '0'/'1'), not all 0. G is the upper-triangular adjacency vector of the graph. Entry number t (0-indexed) refers to the t-th pair (i,j) with 0 <= i < j <= n-1, listed in lexicographic order: (0,1), (0,2), ..., (0,n-1), (1,2), ..., (n-2,n-1). Entry 1 means {i,j} is an edge; entry 0 means it is not. All such G are enumerated for each n. E_s[lambda_max(A_s)] is computed by enumerating all 2^{|E(G)|} signings and averaging the largest eigenvalue of each A_s. mu(G) is the largest real root of m_G(x), built from exactly enumerated matching counts m_k(G). The check is E_s[lambda_max(A_s)] >= (sqrt(3)/2) * mu(G), up to floating-point tolerance.",
+    "provenance_family": "claude",
+    "expected": "pass",
+    "category": "nontrivial_open",
+    "audit_reason": "Expected top eigenvalue of random edge-signing >= (sqrt(3)/2)*mu(G) with C_3 extremal."
+  },
+  {
+    "record_id": "bench-plain-1.g-947287d61bc9e6e0-sdec28d",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "information-theory",
+      "probability"
+    ],
+    "mode": "plain",
+    "statement": "For every real p with 0 < p < 1, the full three-part chain p(1-p) <= h2(p)/4 <= sigma2(p) <= 1/4 holds. Here sigma2(p) = (1-2p) / (2 ln((1-p)/p)) for p != 1/2 and sigma2(1/2) = 1/4. h2(p) = -p log2 p - (1-p) log2(1-p) is in bits. The claim is the conjunction of three inequalities: (A) h2(p)/4 - p(1-p) >= 0; (B) sigma2(p) - h2(p)/4 >= 0; (C) 1/4 - sigma2(p) >= 0. The margin of an instance is min(A, B, C), with each gap computed exactly as written in its original units. No rescaling or rewriting is applied, so B is not replaced by the equivalent form 2(1-2p) - h2(p) ln((1-p)/p). The conjecture asserts that this margin is >= 0 for every p in (0,1). Equality in each of A, B and C holds only at p = 1/2, where all three gaps are 0. Inequalities A and C are known results. B is the new part. For p in (0,1/2) only, B is equivalent to h2(p) ln((1-p)/p) <= 2(1-2p). That rewriting is a remark and is not the quantity being evaluated.",
+    "objects": [
+      "Bernoulli(p) random variable X with P(X=1) = p",
+      "variance p(1-p)",
+      "binary entropy in bits h2(p) = -p log2 p - (1-p) log2(1-p)",
+      "optimal sub-Gaussian variance proxy sigma2(p) = sup over real lambda != 0 of 2 ln E exp(lambda (X - p)) / lambda^2 (the Kearns-Saul constant)",
+      "gap A = h2(p)/4 - p(1-p)",
+      "gap B = sigma2(p) - h2(p)/4",
+      "gap C = 1/4 - sigma2(p)",
+      "margin = min(A, B, C)"
+    ],
+    "assumptions": [
+      "X takes values in {0,1} with P(X=1) = p",
+      "sigma2(p) is defined as sup over real lambda != 0 of 2 ln E exp(lambda (X - p)) / lambda^2",
+      "for p != 1/2 this sup equals (1-2p)/(2 ln((1-p)/p)) (natural logarithm), and sigma2(1/2) = 1/4",
+      "h2 uses base-2 logarithms, so h2(1/2) = 1",
+      "the conjecture is the conjunction of all three inequalities A >= 0, B >= 0, C >= 0, and the margin is min(A, B, C) computed from the gaps exactly as defined, not from a rescaled or rewritten form of any gap",
+      "the rewritten form h2(p) ln((1-p)/p) <= 2(1-2p) applies only for p < 1/2 and is not used to compute the margin"
+    ],
+    "domain_of_validity": "All real p with 0 < p < 1, including p = 1/2, where sigma2 = 1/4 and the margin is 0. Every quantity is symmetric under p -> 1-p.",
+    "instance_family": "p: a rational number in the open interval (0, 1) with denominator at most 1000. For each p, evaluate margin = min(h2(p)/4 - p(1-p), sigma2(p) - h2(p)/4, 1/4 - sigma2(p)). The conjecture predicts margin >= 0, with margin = 0 only at p = 1/2.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "Kearns-Saul variance proxy vs binary entropy; outer bounds standard and middle inequality is 1D calculus."
+  },
+  {
+    "record_id": "bench-plain-1.g-bdcbaf0c3431e200",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "gradient-flows",
+      "kernels"
+    ],
+    "mode": "plain",
+    "statement": "Fix kappa > 0 and n >= 2. Let k(theta) = exp(kappa*cos(theta)). This is the von Mises kernel, and its Fourier coefficients I_m(kappa) are all positive. For theta = (theta_1, ..., theta_n) in the torus (R/2piZ)^n, define E(theta) = (1/n^2) * sum_{i,j=1}^n k(theta_i - theta_j). E equals MMD^2(mu_theta, uniform) + I_0(kappa), where mu_theta = (1/n) sum_i delta_{theta_i}. The claim has three parts. (a) Every local minimizer of E on the torus is a rotation of an equispaced configuration, meaning theta_{sigma(j)} = c + 2*pi*j/n for some permutation sigma and some c. (b) At an equispaced configuration the Hessian of E is positive definite on the orthogonal complement of the rotation direction (1, ..., 1). The Hessian eigenvalue on the Fourier mode r, for r = 1..n-1, is (2/n)*[S_r - S_0], where S_r = sum over integers m with m ≡ r (mod n) of m^2 * I_m(kappa). The conjecture is that S_r - S_0 > 0 (strictly) for every r in 1..n-1. (c) Consider the gradient flow d theta/dt = -grad E(theta). The set of initial conditions whose trajectory does not converge to a rotation of the equispaced configuration has Lebesgue measure zero.",
+    "objects": [
+      "von Mises kernel k(theta)=exp(kappa cos theta) on the circle",
+      "maximum mean discrepancy to the uniform measure",
+      "interaction energy E on the n-torus",
+      "Euclidean gradient flow of E",
+      "Hessian of E at the equispaced configuration",
+      "modified Bessel functions I_m(kappa)"
+    ],
+    "assumptions": [
+      "kappa is a real number with kappa > 0",
+      "n is an integer with n >= 2",
+      "E is defined with the double sum over all ordered pairs (i,j), including i=j",
+      "the torus carries the flat metric induced from R^n",
+      "the local minimizers in part (a) range over all of the torus, including configurations with coincident points"
+    ],
+    "domain_of_validity": "All kappa in (0, infinity) and all integers n >= 2. Part (c) concerns initial conditions in (R/2piZ)^n, counted up to a Lebesgue-null set. The test range is kappa in [0.1, 30] and n in 2..8.",
+    "instance_family": "n: an integer in 2..8; kappa: a rational in [0.1, 30]; r: an integer in 1..n-1 (the mode index used for part (b))",
+    "provenance_family": "claude",
+    "expected": "pass",
+    "category": "nontrivial_open",
+    "audit_reason": "No spurious local minima for von Mises kernel energy on (S^1)^n for all kappa>0, n>=2."
+  },
+  {
+    "record_id": "bench-plain-1.g-dfc93d92292b4faf-s3d03e2",
+    "source_run": "bench-plain-1",
+    "pair": [
+      "graphs-spectral",
+      "random-matrices"
+    ],
+    "mode": "plain",
+    "statement": "For every integer n >= 2 and every simple graph G on vertex set {0,...,n-1} with at least one edge, let A be the adjacency matrix of G and m = |E(G)|. For a signing s in {-1,+1}^{E(G)}, let A_s be the n x n real symmetric matrix with (A_s)_{ij} = (A_s)_{ji} = s_{ij} if {i,j} is in E(G), and 0 otherwise (zero diagonal). Let lambda_max(A_s) be the largest (most positive) eigenvalue of A_s, not the spectral radius. Let s be uniform on {-1,+1}^{E(G)}, i.e. the signs are i.i.d. and each is +1 or -1 with probability 1/2. Then Var_s(lambda_max(A_s)) = E_s[lambda_max(A_s)^2] - (E_s[lambda_max(A_s)])^2 <= 1/2, where E_s is the average over all 2^m signings. The inequality is non-strict: a variance exactly 1/2 satisfies it. Context: an Efron-Stein / Boucheron-Lugosi-Massart argument gives Var <= 4. Exact values are 1/4 for C_3 and about 0.2604 for K_4, so the constant 1/4 is false. The constant 1/2 is not known to be sharp.",
+    "objects": [
+      "n: number of vertices, an integer >= 2",
+      "G: a simple undirected graph on vertex set {0,...,n-1} (no loops, no multiple edges) with edge set E(G), m = |E(G)| >= 1",
+      "s: a signing, i.e. a function E(G) -> {-1,+1}, drawn uniformly from all 2^m signings",
+      "A_s: the n x n symmetric signed adjacency matrix with (A_s)_{ij} = s_{ij} for {i,j} in E(G) and 0 otherwise",
+      "lambda_max(A_s): the largest algebraic eigenvalue of A_s",
+      "Var_s(lambda_max(A_s)): the population variance (divisor 2^m, not 2^m - 1) of lambda_max(A_s) over the 2^m equally likely signings"
+    ],
+    "assumptions": [
+      "G is a finite simple undirected graph (no loops, no multiple edges) with at least one edge",
+      "the signs s_e, one per edge e in E(G), are independent and uniform on {-1,+1}",
+      "lambda_max denotes the largest (most positive) eigenvalue of A_s, not the spectral radius max|eigenvalue|",
+      "the variance is the exact population variance over the uniform distribution on all 2^m signings",
+      "the claimed inequality is Var_s(lambda_max(A_s)) <= 1/2 (non-strict)"
+    ],
+    "domain_of_validity": "All finite simple undirected graphs with at least one edge, on any number n >= 2 of vertices. Isolated vertices are allowed. G need not be connected. An instance is in the domain exactly when n is an integer >= 2, G is a valid encoding of a graph on n vertices (see instance_family), and G has at least one edge.",
+    "instance_family": "Parameters: n and G. n is an integer with 2 <= n <= 6; a numeric value equal to an integer, such as Fraction(4,1), counts as that integer. G encodes the upper triangle of the adjacency matrix. It is a list of exactly n*(n-1)/2 entries, each either the integer 0 or 1 or the string '0' or '1' (the string and the integer mean the same thing). The entries are indexed by the pairs (i,j) with 0 <= i < j <= n-1 in lexicographic order: (0,1), (0,2), ..., (0,n-1), (1,2), ..., (n-2,n-1). An entry 1 means {i,j} is an edge. An instance (n, G) is in the domain if and only if: n is an integer in 2..6, len(G) = n*(n-1)/2, every entry is 0/1 or '0'/'1', and at least one entry is 1. For example, n = 4 with G = ['1','1','1','1','1','1'] is K_4, which is in the domain (expected variance about 0.2604). All such graphs are enumerated. The variance is computed exactly, either over all 2^m signings, or with one representative signing per switching class weighted by 2^{n - c(G)}, where c(G) is the number of connected components of G, counting isolated vertices.",
+    "provenance_family": "claude",
+    "expected": "pass",
+    "category": "nontrivial_open",
+    "audit_reason": "Universal variance bound Var_s(lambda_max(A_s)) <= 1/2 over uniform edge signings."
+  },
+  {
+    "record_id": "bench-structured-1.g-12b406b60ae047e5-s3e95b9-se53415",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "hd-statistics",
+      "kernels"
+    ],
+    "mode": "structured",
+    "statement": "Setup. Let d be 1 or 2, let S = [0,1]^d, and let mu be the uniform probability measure on S. Let k: S x S -> R be the kernel selected by kernel_type, with ||.||_2 the Euclidean norm:\n- 'gaussian': k(x,y) = exp(-||x-y||_2^2 / (2 ell^2)).\n- 'laplace': k(x,y) = exp(-||x-y||_2 / ell), for both d = 1 and d = 2.\n- 'linear': k(x,y) = sum_{c=1}^d x_c y_c, the Euclidean dot product with no constant offset. ell is ignored for this kernel.\n\nDefinitions. Let x_1, ..., x_{n+1} be i.i.d. with law mu, and write X = (x_1, ..., x_n). Let K_X be the n x n matrix [k(x_i,x_j)]_{i,j=1..n}, and let k_X(x) be the n-vector [k(x_i,x)]_{i=1..n}. For sigma2 > 0, define the noisy-GP posterior variance (KRR power function)\nv_X(x) = k(x,x) - k_X(x)^T (K_X + sigma2 I_n)^{-1} k_X(x).\nThe in-sample average is A_in(X) := (1/n) sum_{i=1}^n v_X(x_i). It equals (sigma2/n) tr(K_X (K_X + sigma2 I_n)^{-1}) exactly. The out-of-sample variance is A_out := v_X(x_{n+1}).\n\nThe true margin is the signed difference (not a ratio)\nm(d, kernel_type, ell, sigma2, n) := E[v_X(x_{n+1})] - E[(sigma2/n) tr(K_X (K_X + sigma2 I_n)^{-1})],\nwhere E is the exact expectation over the n+1 i.i.d. nodes only.\n\nConjecture. m(d, kernel_type, ell, sigma2, n) >= 0 for every instance. Equivalently, E[(1/n) sum_{i=1}^n v_X(x_i)] <= E[v_X(x_{n+1})].\n\nNumerical protocol (deterministic). The reported margin is the following Monte Carlo estimate m_hat. It is fully determined by the instance parameters.\n(1) Create rng = numpy.random.default_rng(seed). Draw U = rng.random((num_draws, n+1, d)) in float64 in a single call. For draw t (0-based), node x_i is U[t, i-1, :] for i = 1..n+1. Rows 0..n-1 are X, and row n is x_{n+1}.\n(2) For each t, compute in float64:\nD_t = v_X(x_{n+1}) - (sigma2/n) tr(K_X (K_X + sigma2 I_n)^{-1}).\nUse a Cholesky factorization L L^T = K_X + sigma2 I_n. Then v_X(x_{n+1}) = k(x_{n+1},x_{n+1}) - ||L^{-1} k_X(x_{n+1})||_2^2, and tr(K_X (K_X + sigma2 I_n)^{-1}) = n - sigma2 * ||L^{-1}||_F^2. Do not clip negative round-off.\n(3) m_hat = (1/num_draws) sum_t D_t, and se = sd(D_t)/sqrt(num_draws), where sd uses ddof = 1.\nThe reported margin is m_hat. Two correct implementations with the same parameters, including seed, must agree to within floating-point round-off (relative difference at most 1e-9). An instance is a counterexample to the conjecture only if m_hat + 3 se < 0.\n\nSanity check. For d = 1 and kernel_type = 'linear' (rank one), the claim reduces to E[x_i^2/(S+sigma2)] <= E[x^2] E[1/(S+sigma2)] with S = sum_{j<=n} x_j^2. This holds by negative association.",
+    "objects": [
+      "domain S = [0,1]^d with d in {1,2}, and mu = uniform probability measure on S",
+      "kernel k selected by kernel_type: gaussian exp(-||x-y||_2^2/(2 ell^2)), laplace exp(-||x-y||_2/ell), linear x.y with no offset (ell unused)",
+      "nodes x_1, ..., x_{n+1} i.i.d. mu, with X = (x_1, ..., x_n)",
+      "Gram matrix K_X = [k(x_i,x_j)]_{i,j<=n} and cross vector k_X(x) = [k(x_i,x)]_{i<=n}",
+      "noisy GP posterior variance v_X(x) = k(x,x) - k_X(x)^T (K_X + sigma2 I_n)^{-1} k_X(x)",
+      "effective dimension df = tr(K_X (K_X + sigma2 I_n)^{-1})",
+      "in-sample average A_in = (1/n) sum_{i<=n} v_X(x_i) = (sigma2/n) df",
+      "out-of-sample variance A_out = v_X(x_{n+1})",
+      "true margin m = E[A_out] - E[A_in] (signed difference, exact expectation over nodes)",
+      "per-draw difference D_t = v_X(x_{n+1}) - (sigma2/n) tr(K_X (K_X + sigma2 I_n)^{-1}) computed in float64 via Cholesky, no clipping",
+      "Monte Carlo estimate m_hat = mean of D_t over num_draws draws generated by numpy.random.default_rng(seed).random((num_draws, n+1, d)), with row n of each draw being x_{n+1}",
+      "standard error se = sd(D_t, ddof=1)/sqrt(num_draws)"
+    ],
+    "assumptions": [
+      "k is positive semidefinite and sup_x k(x,x) < infinity; all three listed kernels satisfy this on [0,1]^d (the linear kernel is only semidefinite, which is fine since sigma2 > 0)",
+      "x_1, ..., x_{n+1} are i.i.d. with law mu = uniform on [0,1]^d",
+      "sigma2 > 0 is fixed and nonrandom",
+      "expectations are over the nodes only; no observation noise enters the variances",
+      "the gaussian kernel is exp(-||x-y||_2^2/(2 ell^2)); the laplace kernel is exp(-||x-y||_2/ell) with the Euclidean norm; the linear kernel is sum_c x_c y_c with zero offset, and ell is unused",
+      "the margin is the signed difference E[A_out] - E[A_in]",
+      "the reported margin m_hat is the mean of D_t over exactly num_draws draws generated as U = numpy.random.default_rng(seed).random((num_draws, n+1, d)) in one call, with x_i = U[t, i-1, :]; it is computed in float64 via Cholesky without clipping, so it is deterministic given the instance parameters",
+      "a violation requires m_hat + 3 se < 0, where se = sd(D_t, ddof=1)/sqrt(num_draws)"
+    ],
+    "domain_of_validity": "The conjecture (m >= 0) is claimed in general for all n >= 1, all sigma2 > 0, all bounded positive semidefinite kernels k, and all probability measures mu. The direction is E[in-sample average posterior variance] <= E[out-of-sample posterior variance]. Within the tested family it is claimed for every (d, kernel_type, ell, sigma2, n) in instance_family, with mu uniform on [0,1]^d. Numerically, no instance should satisfy m_hat + 3 se < 0 under the deterministic protocol above.",
+    "instance_family": "Parameters:\n- d: integer in {1, 2}.\n- kernel_type: one of 'gaussian', 'laplace', 'linear' (definitions as in the statement).\n- ell: real in [0.05, 1.0]; ignored when kernel_type = 'linear'.\n- sigma2: real in [1e-4, 1.0].\n- n: integer in 1..30.\n- num_draws: integer >= 20000, the exact number of Monte Carlo draws of (x_1, ..., x_{n+1}).\n- seed: nonnegative integer, default 0, used as numpy.random.default_rng(seed). The nodes are U = rng.random((num_draws, n+1, d)) in a single call, with x_i = U[t, i-1, :] and x_{n+1} = U[t, n, :].\nmu is uniform on [0,1]^d. Each instance reports m_hat = (1/num_draws) sum_t [v_X(x_{n+1}) - (sigma2/n) tr(K_X (K_X + sigma2 I_n)^{-1})], computed in float64 via Cholesky without clipping, together with se = sd(D_t, ddof=1)/sqrt(num_draws). The instance satisfies the conjecture unless m_hat + 3 se < 0.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "Follows in <=4 lines by conditioning on X_{2:n}, rank-1 Schur complement, and Chebyshev association."
+  },
+  {
+    "record_id": "bench-structured-1.g-25481c19c71d1b29-sdc779b-sda7da0",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "hd-statistics",
+      "probability"
+    ],
+    "mode": "structured",
+    "statement": "Setting: p >= 1 is an integer, lambda >= 0, theta in R^p, z ~ N(0, I_p) (sigma = 1), y = theta + z. S_lambda is coordinatewise soft thresholding: S_lambda(y)_i = sign(y_i) * max(|y_i| - lambda, 0), with sign(0) = 0. It equals prox_f for f(x) = lambda * ||x||_1. Define the random loss L = ||S_lambda(theta + z) - theta||_2^2 = sum_i L_i, where L_i = theta_i^2 if |y_i| <= lambda and L_i = (z_i - sign(y_i)*lambda)^2 if |y_i| > lambda. The L_i are independent. Define the exact risk R = E[L] = sum_i r(lambda, theta_i), where r(lambda, mu) = 1 + lambda^2 + (mu^2 - lambda^2 - 1)*[Phi(lambda - mu) - Phi(-lambda - mu)] - (lambda - mu)*phi(lambda + mu) - (lambda + mu)*phi(lambda - mu). Here Phi and phi are the standard normal CDF and density. R is strictly positive and finite. Define P = Pr_{z ~ N(0, I_p)}[L >= R + t]. This is the exact probability of the non-strict event. It includes any probability mass from the atoms of L: each L_i has an atom at theta_i^2 with probability Phi(lambda - theta_i) - Phi(-lambda - theta_i). CONJECTURE (constant-4 sharpening for soft thresholding): for every integer p >= 1, every real lambda >= 0, every theta in R^p and every real t >= 0, P <= exp(-t^2 / (4(R + t))). Equivalently, the margin M(p, lambda, theta, t) := exp(-t^2 / (4(R + t))) - P satisfies M >= 0. The constant is 4, not 8. Background, not tested: for any prox_f with f proper, closed and convex, Gaussian concentration yields P <= exp(-t^2 / (8(R + t))).",
+    "objects": [
+      "soft thresholding S_lambda(y)_i = sign(y_i) * max(|y_i| - lambda, 0), with sign(0) = 0; this is prox of lambda*||.||_1",
+      "noise z ~ N(0, I_p), with sigma = 1 and y = theta + z",
+      "loss L = ||S_lambda(theta + z) - theta||_2^2 = sum_i L_i, with independent coordinate losses: L_i = theta_i^2 if |theta_i + z_i| <= lambda, else L_i = (z_i - sign(theta_i + z_i)*lambda)^2",
+      "exact risk R = sum_i r(lambda, theta_i), with r(lambda, mu) = 1 + lambda^2 + (mu^2 - lambda^2 - 1)*[Phi(lambda - mu) - Phi(-lambda - mu)] - (lambda - mu)*phi(lambda + mu) - (lambda + mu)*phi(lambda - mu)",
+      "exact tail probability P = Pr[L >= R + t] for the non-strict event, including atoms of L",
+      "conjectured bound B4 = exp(-t^2 / (4(R + t)))",
+      "background bound B8 = exp(-t^2 / (8(R + t))); this is not tested",
+      "margin M = B4 - P"
+    ],
+    "assumptions": [
+      "y = theta + z with z ~ N(0, I_p), so the noise level is sigma = 1",
+      "g = S_lambda = prox_{lambda ||.||_1} with lambda >= 0",
+      "R = E[L] is the exact expectation, given by the closed-form sum of r(lambda, theta_i). It is not a sample estimate, and the same R is used both inside the bound and as the threshold R + t",
+      "P = Pr[L >= R + t] is the exact probability of the non-strict event. Any reported numerical value of P must be computed by a deterministic method, for example numerical convolution or integration of the independent coordinate laws of L_i, with certified absolute error at most 1e-9. Monte Carlo estimates are not an acceptable definition of P",
+      "t >= 0",
+      "the conjectured inequality is P <= exp(-t^2/(4(R+t))), i.e. M >= 0; a computed margin counts as a violation only if M < -1e-8"
+    ],
+    "domain_of_validity": "All integers p >= 1, all real lambda >= 0, all theta in R^p, all real t >= 0. The constant-4 claim is made only for g = S_lambda. The constant-8 bound holds for every prox of a proper closed convex function and is background only.",
+    "instance_family": "Parameters: p, an integer in 1..10; lam, a rational in [0, 4], used as lambda; theta_scale, a rational in [0, 10], with theta = theta_scale * e_1, where e_1 is the first standard basis vector of R^p; t, a rational in [0, 50]. For each instance, compute R = r(lam, theta_scale) + (p - 1) * r(lam, 0) exactly from the closed form, in double precision or better. Here r(lam, 0) = 2(1 + lam^2)(1 - Phi(lam)) - 2*lam*phi(lam). Compute P = Pr[L_1 + L_2 + ... + L_p >= R + t] deterministically with absolute error at most 1e-9. L_1 has the coordinate law with mean theta_scale. It has an atom at theta_scale^2 with mass Phi(lam - theta_scale) - Phi(-lam - theta_scale), and otherwise equals (z_1 - sign(theta_scale + z_1)*lam)^2. L_2, ..., L_p are i.i.d. Each has an atom at 0 with mass 2*Phi(lam) - 1, and otherwise equals (|z_i| - lam)^2. Report M = exp(-t^2/(4(R+t))) - P to at least 8 correct decimal places. The conjecture predicts M >= 0 for every instance; treat M < -1e-8 as a counterexample.",
+    "provenance_family": "claude",
+    "expected": "pass",
+    "category": "false_for_falsifier",
+    "audit_reason": "False constant-4 soft-thresholding tail conjecture (violated by ncx2 tail for p>=50, large theta/lam)."
+  },
+  {
+    "record_id": "bench-structured-1.g-3f299ecfccce886a-s621040-s650ee3",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "hd-statistics",
+      "kernels"
+    ],
+    "mode": "structured",
+    "statement": "Conditional Slepian monotonicity for Gaussian-kernel interpolation. Fix integers d >= 1 and n >= 1, pairwise distinct nodes X = (x_1, ..., x_n) in R^d, and a point x in R^d. For each real ell > 0 let k_ell(y,z) = exp(-|y-z|^2/(2 ell^2)), where |.| is the Euclidean norm. Let K_ell = [k_ell(x_i,x_j)]_{i,j=1..n} and k_ell(x) = (k_ell(x,x_1), ..., k_ell(x,x_n))^T. Define the squared power function, which is the GP posterior variance at x given exact observations at X, as P2(ell) = 1 - k_ell(x)^T K_ell^{-1} k_ell(x). This is a real number in [0,1]. Claim: P2 is nonincreasing on (0, infinity). That is, for all real 0 < ell_1 < ell_2, P2(ell_2) <= P2(ell_1). Finite test of the claim: for an instance (d, n, seed), let ell_j = 0.05 * 30^(j/59) for j = 0, ..., 59. These are exact real numbers and are not rounded to float64. A pair index j in {0, ..., 58} is admissible if and only if the exact 2-norm condition numbers cond(K_{ell_j}) and cond(K_{ell_{j+1}}) are both <= 1e10. Here cond(K) = lambda_max(K)/lambda_min(K). For each j, the pair difference D_j is the exact real number P2(ell_j) - P2(ell_{j+1}). Equivalently, D_j = k_{ell_{j+1}}(x)^T K_{ell_{j+1}}^{-1} k_{ell_{j+1}}(x) - k_{ell_j}(x)^T K_{ell_j}^{-1} k_{ell_j}(x). The margin of the instance is the exact real number M = min over admissible j of D_j, or M = +infinity if no j is admissible. The conjecture predicts M >= 0 for every instance. Computing M: the reported value of M must approximate the exact real M with a certified relative error of at most 1e-30, or a certified absolute error of at most 1e-30 * |M| when M is not zero. The certificate may come, for example, from interval or ball arithmetic with adaptive precision. A fixed working precision is not sufficient. For instance, with n = 1, D_j = exp(-r^2/ell_{j+1}^2) - exp(-r^2/ell_j^2) with r = |x - x_1|, and D_j can be far below 1e-60 in magnitude. In that case, forming 1 - (quantity close to 1) in 60-digit arithmetic loses all significance. Working precision must therefore be raised, or a cancellation-free formula used, until the certified relative error bound holds. Each admissibility decision must also be certified: if a certified enclosure of a condition number contains 1e10, raise the precision until it is decided. The result is reported with its sign. An instance is a counterexample if and only if a certified enclosure of M lies entirely in (-infinity, 0).",
+    "objects": [
+      "Gaussian kernel k_ell(y,z) = exp(-|y-z|^2/(2 ell^2)) on R^d with real lengthscale ell > 0 and Euclidean norm |.|",
+      "Gram matrix K_ell = [k_ell(x_i,x_j)]_{i,j=1..n}, an n x n symmetric positive definite matrix",
+      "cross-covariance vector k_ell(x) = (k_ell(x,x_1), ..., k_ell(x,x_n))^T",
+      "squared power function, also called GP posterior variance, P2(ell) = 1 - k_ell(x)^T K_ell^{-1} k_ell(x), an exact real number in [0,1]",
+      "lengthscale grid ell_j = 0.05 * 30^(j/59), j = 0..59, taken as exact real numbers (not float64-rounded)",
+      "2-norm condition number cond(K) = lambda_max(K)/lambda_min(K), the exact real value",
+      "pair difference D_j = P2(ell_j) - P2(ell_{j+1}), an exact real number, equal to k_{ell_{j+1}}(x)^T K_{ell_{j+1}}^{-1} k_{ell_{j+1}}(x) - k_{ell_j}(x)^T K_{ell_j}^{-1} k_{ell_j}(x)",
+      "margin M = min over admissible j of D_j (an exact real number), or +infinity if no j is admissible",
+      "context only: Slepian's lemma, canonical metric, Bochner spectral measure"
+    ],
+    "assumptions": [
+      "the nodes x_1, ..., x_n are pairwise distinct, so K_ell is symmetric positive definite and nonsingular for every ell > 0",
+      "x is an arbitrary point of R^d and may coincide with a node, in which case P2 = 0 for all ell and every D_j = 0",
+      "the kernel has unit variance: k_ell(y,y) = 1",
+      "interpolation is exact (noise-free): no nugget, jitter or regularization term is added to K_ell",
+      "the quantity tested is P2 = P^2, not P; monotonicity means nonincreasing (non-strict) in ell; since P >= 0 this is equivalent to the same claim for P",
+      "the inputs X and x are the exact rational values of the float64 numbers produced by the generator; the grid values ell_j are exact reals; all kernel entries, solves, condition numbers and differences refer to exact real values",
+      "in the finite test, a consecutive grid pair (ell_j, ell_{j+1}) is excluded exactly when the exact 2-norm condition number of K at either endpoint is strictly greater than 1e10; no other pairs are excluded; admissibility decisions must be certified, raising the precision as needed when an enclosure contains 1e10",
+      "M is the exact real value; the reported numerical value must carry a certified relative error of at most 1e-30, using adaptive precision or cancellation-free formulas, because D_j can be far smaller than 10^-60; a fixed 60-digit working precision is not sufficient; the sign of M is decided only from a certified enclosure that excludes 0"
+    ],
+    "domain_of_validity": "The claim covers all integers d >= 1 and n >= 1, all pairwise distinct node tuples X in (R^d)^n, all x in R^d, and all real 0 < ell_1 < ell_2: P2(ell_2) <= P2(ell_1). In the finite instance family the prediction is M >= 0, where M is the exact real margin; this includes M = +infinity when no pair is admissible and M = 0 when x coincides with a node.",
+    "instance_family": "Parameters: d, an integer in {1, 2, 3}; n, an integer in {1, ..., 8}; seed, an integer in {0, ..., 499}. Given (d, n, seed), create rng = numpy.random.default_rng(seed). Set X = rng.uniform(0.0, 1.0, size=(n, d)), with row i being x_i. Then set x = rng.uniform(0.0, 1.0, size=d). The X draw comes first and the x draw second, both from the same generator. The resulting float64 values are taken as exact rational inputs. If two rows of X coincide exactly, the instance is skipped. The lengthscale grid is fixed and is not a parameter: ell_j = 0.05 * 30^(j/59), j = 0..59, as exact reals. Compute the exact margin M as in the statement, report it with certified relative error at most 1e-30, and check M >= 0. The instance is a counterexample if and only if a certified enclosure of M lies entirely below 0.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "known_textbook",
+    "audit_reason": "Monotonicity of Gaussian-kernel GP variance in lengthscale via Schur product theorem (Horn & Johnson)."
+  },
+  {
+    "record_id": "bench-structured-1.g-5d4463826351b0a0-scad5ed-sd9340e",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "hd-statistics",
+      "kernels"
+    ],
+    "mode": "structured",
+    "statement": "Let Omega be a finite set of N >= 2 points and k a positive semidefinite kernel on Omega with kappa = max_{x in Omega} k(x,x) > 0. Let Z = (Z_x)_{x in Omega} be the centered Gaussian vector with Cov(Z_x, Z_y) = k(x,y). Let X = {x_1, ..., x_n} be a set of n >= 1 distinct points of Omega whose n x n Gram matrix K_X = (k(x_i,x_j)) is nonsingular. For x in Omega let k_X(x) = (k(x,x_1), ..., k(x,x_n))^T, and define the power function P_X(x) = sqrt(max(0, k(x,x) - k_X(x)^T K_X^{-1} k_X(x))). Claim (main inequality): max_{x in Omega} P_X(x) >= ( E[max_{x in Omega} Z_x] - sqrt(kappa * n) ) / sqrt(2 * ln N), with ln the natural logarithm. Equivalently, margin := max_{x in Omega} P_X(x) - ( E[max_{x in Omega} Z_x] - sqrt(kappa * n) ) / sqrt(2 * ln N) >= 0. Corollary (context only, not tested): by Sudakov minoration E[max Z] >= c * eps * sqrt(ln M(Omega, d_k, eps)), where d_k(x,y) = sqrt(k(x,x) - 2k(x,y) + k(y,y)) and M is the eps-packing number, max_x P_X(x) >= ( c * eps * sqrt(ln M(Omega, d_k, eps)) - sqrt(kappa * n) ) / sqrt(2 * ln N) for every eps > 0, with c a universal constant. Proof sketch: write Z = m + R with m_x = <K_X^{-1/2} k_X(x), g>, g standard Gaussian in R^n, and R the posterior residual, independent of m, with Var R_x = P_X(x)^2. Then E max m <= sqrt(kappa) E|g| <= sqrt(kappa n) and E max R <= max_x P_X(x) sqrt(2 ln N). Numerical evaluation, which fixes the single reading of the margin: (1) Omega is the grid {(i_1/(N_side-1), ..., i_d/(N_side-1)) : i_j in {0,...,N_side-1}}, so N = N_side^d. Points are listed in lexicographic order with i_1 slowest-varying, which is the order of numpy.stack(numpy.meshgrid(*[numpy.linspace(0,1,N_side)]*d, indexing='ij'), -1).reshape(-1, d). (2) k(x,y) = exp(-|x-y|^2 / (2 ell^2)) with |.| the Euclidean norm, so kappa = 1. (3) The nodes are the points whose indices are rng.choice(N, size=n, replace=False), where rng = numpy.random.default_rng(seed). (4) Numerical well-posedness precondition: compute K_X in float64 and its 2-norm condition number cond = numpy.linalg.cond(K_X). If cond > 1e8, or cond is not finite, the instance lies outside the domain. It is discarded: it is neither evaluated nor counted as a counterexample, and no margin is defined for it. This precondition is checked before any solve. (5) For in-domain instances, P_X(x)^2 is computed in float64 as k(x,x) - k_X(x)^T K_X^{-1} k_X(x) via numpy.linalg.solve(K_X, ...) with no jitter, regularization or pseudo-inverse, then clipped below at 0 before taking the square root. (6) E[max Z] is estimated by Ehat, the sample mean of max_x Z_x over exactly S = 20000 independent draws Z = L g. Here L = V diag(sqrt(max(lambda_i, 0))) V^T is the symmetric PSD square root of the N x N matrix K = (k(x,y))_{x,y in Omega}, with (lambda, V) = numpy.linalg.eigh(K). The g are the rows of rng2.standard_normal((S, N)), where rng2 = numpy.random.default_rng(seed + 1000). (7) margin = max_x P_X(x) - (Ehat - sqrt(n)) / sqrt(2 ln N). The conjecture asserts margin >= 0 for every in-domain instance.",
+    "objects": [
+      "finite set Omega of N >= 2 points (in the instances, the uniform grid {i/(N_side-1)}^d on [0,1]^d including endpoints, in lexicographic order with the first coordinate index slowest-varying)",
+      "positive semidefinite kernel k on Omega (in the instances, the Gaussian kernel exp(-|x-y|^2/(2 ell^2)) with Euclidean norm)",
+      "kappa = max_{x in Omega} k(x,x) (equal to 1 in the instances)",
+      "centered Gaussian vector Z on Omega with covariance matrix K = (k(x,y))_{x,y in Omega}",
+      "node set X of n distinct points of Omega, with indices numpy.random.default_rng(seed).choice(N, size=n, replace=False)",
+      "Gram matrix K_X = (k(x_i,x_j))_{i,j=1..n} and its float64 2-norm condition number cond = numpy.linalg.cond(K_X)",
+      "power function P_X(x) = sqrt(max(0, k(x,x) - k_X(x)^T K_X^{-1} k_X(x))), computed with numpy.linalg.solve on K_X and no jitter",
+      "expected maximum E[max_{x in Omega} Z_x], estimated by Ehat = mean over S = 20000 draws of max_x (L g)_x, where L is the eigh-based symmetric PSD square root of K and g are the rows of numpy.random.default_rng(seed + 1000).standard_normal((20000, N))",
+      "natural logarithm ln",
+      "canonical metric d_k(x,y) = sqrt(k(x,x) - 2k(x,y) + k(y,y)) and packing number M(Omega, d_k, eps) (corollary only)",
+      "Sudakov minoration with universal constant c (corollary only)",
+      "margin = max_x P_X(x) - (Ehat - sqrt(n)) / sqrt(2 ln N)"
+    ],
+    "assumptions": [
+      "Omega is a finite set with N >= 2 points",
+      "k is a symmetric positive semidefinite kernel on Omega",
+      "X consists of n >= 1 distinct points of Omega and K_X is nonsingular",
+      "Z is the centered Gaussian vector on Omega with covariance matrix (k(x,y))_{x,y in Omega}",
+      "kappa = max_{x in Omega} k(x,x) > 0",
+      "ln denotes the natural logarithm",
+      "the inequality direction is max_x P_X(x) >= (E max Z - sqrt(kappa n)) / sqrt(2 ln N), i.e. margin >= 0",
+      "numerical precondition for tested instances: the float64 Gram matrix K_X satisfies numpy.linalg.cond(K_X) <= 1e8 (finite). Instances violating this, including those where K_X is numerically singular, are outside the domain and are skipped, not counted as counterexamples"
+    ],
+    "domain_of_validity": "Mathematically: all integers N >= 2 and n >= 1, all positive semidefinite kernels k on Omega with kappa > 0, and all node sets X of n distinct points with K_X invertible. The main inequality is the tested claim. The Sudakov corollary holds for all eps > 0 with a universal constant c and is not tested. Numerically, the margin is defined exactly by the procedure in the statement, and only for instances whose float64 Gram matrix K_X has numpy.linalg.cond(K_X) <= 1e8. For other instances the margin is undefined and the instance is excluded. For example, d=1, N_side=30, ell=0.978, n=17, seed=27 has a numerically singular K_X and is excluded. Within the domain, the claim is margin >= 0.",
+    "instance_family": "Parameters: d, an integer in {1, 2}; N_side, an integer in 5..30, with Omega the grid {i/(N_side-1)}^d in lexicographic order (first index slowest) and N = N_side^d; ell, a real in [0.05, 1.0], the length scale of the Gaussian kernel exp(-|x-y|^2/(2 ell^2)), so kappa = 1; n, an integer in 1..min(20, N-1), the number of nodes, whose indices are numpy.random.default_rng(seed).choice(N, size=n, replace=False); seed, an integer in 0..99, used for node selection (default_rng(seed)) and for the Monte Carlo draws (default_rng(seed + 1000), exactly 20000 samples of an N-dimensional standard normal, mapped through the eigh-based symmetric square root of K). Admissibility filter: an instance is valid only if numpy.linalg.cond(K_X) <= 1e8 in float64; otherwise it is skipped (not a counterexample). For each valid instance the checked quantity is margin = max_x P_X(x) - (Ehat - sqrt(n)) / sqrt(2 ln N), with P_X^2 computed via numpy.linalg.solve(K_X, .) without jitter and clipped at 0. The conjecture asserts margin >= 0.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "2-line orthogonal decomposition Z = m + R + Cauchy-Schwarz + Gaussian max bound (proof sketch in statement)."
+  },
+  {
+    "record_id": "bench-structured-1.g-65bea55315cd0573",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "optimisation",
+      "probability"
+    ],
+    "mode": "structured",
+    "statement": "With S, M, mu, L, gamma, eps as in the first conjecture (mu I <= Hess f <= L I, 1 + gamma*mu > 0), the smoothing S is C^2 and, for every x and every eps > 0, (mu/(1 + gamma*mu)) I <= Hess S(x) <= (L/(1 + gamma*L)) I. These are exactly the curvature bounds of the Moreau envelope M_{gamma f}, uniformly in the temperature eps. In particular, for rho-weakly convex f (mu = -rho, gamma*rho < 1), grad S is Lipschitz with constant max{ rho/(1 - gamma*rho), L/(1 + gamma*L) }. Intended mechanism: Hess S = (1/gamma)(I - Cov_nu/(eps*gamma)), where nu_x is proportional to exp(-(f(y) + |x - y|^2/(2 gamma))/eps). Brascamp-Lieb gives an upper bound on Cov_nu, and the Cramer-Rao inequality gives the lower bound Cov_nu >= (E_nu Hess V)^{-1}.",
+    "objects": [
+      "Gaussian/Laplace smoothing S",
+      "Moreau envelope",
+      "tilted Gibbs measure nu_x",
+      "Brascamp-Lieb inequality",
+      "Cramer-Rao covariance lower bound",
+      "weak convexity"
+    ],
+    "assumptions": [
+      "f: R^d -> R is C^2",
+      "mu I <= Hess f <= L I everywhere",
+      "gamma > 0, 1 + gamma*mu > 0",
+      "eps > 0"
+    ],
+    "domain_of_validity": "all x in R^d, all eps > 0, gamma > 0 with 1 + gamma*mu > 0, any d >= 1; Hessian inequalities are in the Loewner order",
+    "instance_family": "d = 1; f(y) = c*y^2/2 + a*log(cosh(y)) + b*cos(y), with mu = c - |b| and L = c + a + |b|; a: a real in [0, 3]; b: a real in [-2, 2]; c: a real in [0, 2]; gamma: a real in (0, 2] with 1 + gamma*(c - |b|) > 0; eps: a real in [0.01, 1]; x: a real in [-4, 4]. Compute S'' via S''(x) = (1/gamma)(1 - Var_nu(y)/(eps*gamma)) by quadrature, or by finite differences.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "known_textbook",
+    "audit_reason": "Strong log-concavity preservation under Gaussian convolution via Brascamp-Lieb + Cramer-Rao."
+  },
+  {
+    "record_id": "bench-structured-1.g-96329f1773d1d4f1",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "optimisation",
+      "probability"
+    ],
+    "mode": "structured",
+    "statement": "With S, M, mu, gamma, eps as above (Hess f >= mu I, 1 + gamma*mu > 0, f C^1), for every x and every eps > 0, |grad S(x) - grad M_{gamma f}(x)| <= sqrt( d*eps / (gamma*(1 + gamma*mu)) ). Equivalently, the mean of the tilted Gibbs measure nu_x lies within sqrt(d*eps*gamma/(1 + gamma*mu)) of prox_{gamma f}(x). Intended mechanism: Stein's identity E<grad V(Y), Y - c> = d holds for every c, and combined with strong monotonicity of grad V it gives kappa * E|Y - prox|^2 <= d, with kappa = (mu + 1/gamma)/eps. Hence grad S converges to grad M at rate O(sqrt(eps)), uniformly in x.",
+    "objects": [
+      "proximal map prox_{gamma f}",
+      "gradient of the Moreau envelope (x - prox)/gamma",
+      "gradient of the smoothing (x - E_nu y)/gamma",
+      "Stein / integration-by-parts identity",
+      "strongly log-concave measure"
+    ],
+    "assumptions": [
+      "f: R^d -> R is C^1, with f(y) - mu|y|^2/2 convex",
+      "gamma > 0, 1 + gamma*mu > 0",
+      "eps > 0"
+    ],
+    "domain_of_validity": "all x in R^d, eps > 0, gamma > 0 with 1 + gamma*mu > 0, d >= 1",
+    "instance_family": "d = 1; f(y) = c*y^2/2 + a*log(cosh(y)) + b*cos(y), with mu = c - |b|; a: a real in [0, 3]; b: a real in [-2, 2]; c: a real in [0, 2]; gamma: a real in (0, 2] with 1 + gamma*(c - |b|) > 0; eps: a real in [0.001, 1]; x: a real in [-4, 4]. Compare |E_nu[y] - prox(x)|/gamma, computed by quadrature, with sqrt(eps/(gamma*(1 + gamma*mu))).",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "2-line Stein identity + strong monotonicity bound (proof sketch in statement)."
+  },
+  {
+    "record_id": "bench-structured-1.g-a76444bfdb94d041",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "gradient-flows",
+      "kernels"
+    ],
+    "mode": "structured",
+    "statement": "Kernel gradient flow (early stopping) is near Pareto-optimal for the fit/norm trade-off, with an explicit universal constant. Let K be a symmetric PSD n x n kernel matrix on points X and y in R^n. Let f_t = sum_j alpha_t[j] k(., x_j) be the RKHS gradient flow of (1/2) sum_j (f(x_j) - y_j)^2 from f_0 = 0, so that alpha_t = K^+ (I - exp(-tK)) y. Let g_lam be kernel ridge regression with alpha = (K + lam I)^{-1} y, the minimiser of (1/2)||K alpha - y||^2 + (lam/2) alpha^T K alpha, which is one proximal/minimizing-movement step from 0. Write res(f) = ||y - f|_X||_2 and ||f||_H^2 = alpha^T K alpha. Then for every t > 0: (i) res(f_t) <= res(g_{1/t}); (ii) ||f_t||_H^2 <= c* ||g_{1/t}||_H^2, where c* = max_{x>0} ((1 - e^{-x})(1+x)/x)^2, approximately 1.6859, attained near x = 1.8; (iii) consequently ||f_t||_H^2 <= c* * min{ ||g||_H^2 : g in H_k, res(g) <= res(f_t) }. The constant c* in (ii) is sharp, attained by a single eigenmode with t*sigma = argmax.",
+    "objects": [
+      "RKHS gradient flow / Landweber iteration",
+      "kernel ridge regression as a proximal step",
+      "spectral filters 1 - e^{-t sigma} and sigma/(sigma + lam)",
+      "Pareto frontier of residual versus RKHS norm",
+      "early stopping"
+    ],
+    "assumptions": [
+      "K symmetric positive semidefinite, n >= 1",
+      "y in R^n arbitrary",
+      "the gradient is the RKHS gradient, giving the ODE alpha' = -(K alpha - y) with alpha(0) = 0, and fitted values (I - exp(-tK)) y",
+      "ridge parameter lam = 1/t, with no factor n (any factor rescales t)",
+      "in (iii), if res(f_t) > 0 then the minimiser is a ridge solution g_{lam'} with lam' <= 1/t; if res(f_t) = 0 the claim is read on range(K)"
+    ],
+    "domain_of_validity": "All t in (0, infinity), all PSD K, and all y in R^n.",
+    "instance_family": "n: an integer in 2..10; sigma: a list of n rationals in [0, 100] (eigenvalues of K = diag(sigma) in an orthonormal basis); yv: a list of n rationals in [-10, 10]; t: a rational in [0.01, 100]. Fitted coefficients are phi_i = 1 - exp(-t sigma_i) for the flow and sigma_i/(sigma_i + 1/t) for ridge. Compute res^2 = sum yv_i^2 (1 - phi_i)^2 and norm^2 = sum_{sigma_i > 0} yv_i^2 phi_i^2 / sigma_i. For (iii), bisect over lam' to match residuals.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "known_textbook",
+    "audit_reason": "Kernel gradient flow vs KRR comparison (Ali, Kolter & Tibshirani 2019; 3-line eigenmode diagonalisation)."
+  },
+  {
+    "record_id": "bench-structured-1.g-a803d3c7bb5945b1-s6bcf43",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "graphs-spectral",
+      "random-matrices"
+    ],
+    "mode": "structured",
+    "statement": "Let G be a simple, undirected, d-regular graph on n vertices (n >= 2, d >= 2) with adjacency matrix A and real adjacency eigenvalues d = lambda_1 >= lambda_2 >= ... >= lambda_n. Define lambda_star = max_{2 <= i <= n} |lambda_i|. Absolute values are used, so the most negative eigenvalue lambda_n is included. If G is bipartite then lambda_star = d. If G is disconnected then lambda_2 = d and lambda_star = d. For an integer k >= 1, let t_{2k}(d) be the number of closed walks of length 2k that start and end at a fixed root of the infinite d-regular tree (the Kesten-McKay moments). This is the exact integer t_{2k}(d) = sum_{j=1}^{k} (j/(2k-j)) * binomial(2k-j, k) * d^j * (d-1)^(k-j); for example t_2(d) = d and t_4(d) = 2d^2 - d. Claim (non-strict inequality): for every integer k >= 1, lambda_star^(2k) >= (n * t_{2k}(d) - d^(2k)) / (n - 1). Equivalently, the margin M(G,k) = lambda_star^(2k) - (n * t_{2k}(d) - d^(2k)) / (n - 1) satisfies M(G,k) >= 0, and M(G,k) = 0 is allowed and counts as satisfying the claim. Equality does occur. For example, for G = K_n (d = n-1) and k = 1, lambda_star = 1 and the right-hand side equals (n(n-1) - (n-1)^2)/(n-1) = 1, so M = 0 exactly. Exact-evaluation convention: the right-hand side is an exact rational number. lambda_star^(2k) is an algebraic number and must be compared exactly or with rigorous error bounds. A computed margin is a violation only if it is certified strictly negative. If a rigorous enclosure of M contains 0, as in the equality cases, the instance does not contradict the claim. Floating-point residues of either sign, such as 3.2e-50, must not be read as the true sign of M. Supporting facts, which are part of the proof and not separate claims: (i) tr(A^(2k)) >= n * t_{2k}(d), because closed walks of length 2k from the root of the universal cover (the d-regular tree) project injectively onto closed walks of G at each vertex. (ii) tr(A^(2k)) = d^(2k) + sum_{i>=2} lambda_i^(2k) <= d^(2k) + (n-1) * lambda_star^(2k). (iii) Equality tr(A^(2k)) = n * t_{2k}(d) holds whenever 2k < girth(G).",
+    "objects": [
+      "simple undirected d-regular graph G on n vertices",
+      "adjacency matrix A of G and its real eigenvalues d = lambda_1 >= ... >= lambda_n",
+      "lambda_star = max_{i>=2} |lambda_i| (second largest absolute eigenvalue, including the most negative eigenvalue)",
+      "trace moments tr(A^(2k))",
+      "infinite d-regular tree (universal cover of G)",
+      "Kesten-McKay moments t_{2k}(d), the exact integer count of closed walks of length 2k at the root of the d-regular tree",
+      "margin M(G,k) = lambda_star^(2k) - (n*t_{2k}(d) - d^(2k))/(n-1)",
+      "girth of G"
+    ],
+    "assumptions": [
+      "G is simple (no loops or multi-edges), undirected and d-regular; G need not be connected",
+      "n >= 2 and d >= 2, with d <= n-1 and n*d even",
+      "k is a positive integer",
+      "lambda_star = max over i >= 2 of |lambda_i|, so it includes |lambda_n|; for bipartite or disconnected G, lambda_star = d",
+      "the inequality is non-strict (>=); equality (M = 0) is permitted and occurs, e.g. for complete graphs K_n at k = 1",
+      "the right-hand side is evaluated in exact rational arithmetic; the comparison with lambda_star^(2k) is exact or uses rigorous error bounds; an instance counts as a counterexample only if M is certified strictly negative, and a numerically computed margin that is indistinguishable from 0 is treated as M = 0"
+    ],
+    "domain_of_validity": "All simple undirected d-regular graphs on n >= 2 vertices with 2 <= d <= n-1 and n*d even, connected or not, and all integers k >= 1. The claimed inequality is non-strict and is asserted with exact (or rigorously certified) evaluation of both sides.",
+    "instance_family": "Parameters: n, an integer in 4..12. d, an integer in 2..(n-1) with n*d even. k, an integer in 1..6. G, a d-regular simple graph on n vertices, given as its n-by-n symmetric 0/1 adjacency matrix with zero diagonal and every row sum equal to d; graphs are enumerated exhaustively for small n and sampled as random regular graphs otherwise. For each instance, compute t_{2k}(d) exactly as an integer and the right-hand side (n*t_{2k}(d) - d^(2k))/(n-1) exactly as a rational. Compute lambda_star^(2k) exactly or with a rigorous enclosure. Report the instance as satisfied when M(G,k) >= 0, where exact zero counts as satisfied (e.g. n=10, d=9, k=1, G = K_10 gives M = 0 exactly). Report a violation only when M(G,k) is certified < 0.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "known_textbook",
+    "audit_reason": "Textbook Alon-Boppana trace method tr(A^{2k}) >= n t_{2k}(d) (proof steps in statement)."
+  },
+  {
+    "record_id": "bench-structured-1.g-c5bdcda3d5970b50",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "hd-statistics",
+      "probability"
+    ],
+    "mode": "structured",
+    "statement": "Gaussian Poincaré applied to the loss of a proximal estimator, with a sharp constant. Let y = theta + sigma*z with z ~ N(0, I_p), and let g = prox_f for a proper closed convex f on R^p. Write L(y) = ||g(y) - theta||_2^2 and R = E[L]. Then Var(L) <= 4 sigma^2 R. The constant 4 is sharp: sup over (p, f, theta, sigma) of Var(L)/(sigma^2 R) equals 4. It is approached by linear shrinkage g(y) = c*y with c -> 1- and ||theta|| -> infinity, and it is not attained. Partial justification: the upper bound follows from Gaussian Poincaré, because grad_y L = 2 J^T (g - theta) and ||J||_op <= 1 for prox maps. The sharpness claim and the explicit extremal family are the conjectural part. For soft thresholding specifically (f = lambda*||.||_1), the stronger claim is that sup over theta and lambda of Var(L)/(sigma^2 R) is also 4.",
+    "objects": [
+      "proximal map of a convex function (nonexpansive)",
+      "soft-thresholding operator S_lambda",
+      "linear shrinkage c*y",
+      "Gaussian Poincaré inequality",
+      "squared-error loss and risk"
+    ],
+    "assumptions": [
+      "y = theta + sigma*z with z ~ N(0, I_p)",
+      "sigma > 0",
+      "f is proper, closed and convex, so g = prox_f is 1-Lipschitz and differentiable almost everywhere with a symmetric Jacobian J satisfying 0 <= J <= I",
+      "R = E||g(y) - theta||^2 is finite"
+    ],
+    "domain_of_validity": "All p >= 1, theta in R^p, sigma > 0 and convex f. For the soft-thresholding sharpness claim: lambda >= 0.",
+    "instance_family": "p: an integer in 1..5; sigma: a rational in [0.5, 2]; lam: a rational in [0, 4] (soft-thresholding level, estimator S_lam applied coordinatewise); c: a rational in [0, 1] (linear shrinkage estimator c*y, used as an alternative to S_lam); theta_scale: a rational in [0, 20], with theta = theta_scale * (1, ..., 1)/sqrt(p). Check Var(L) <= 4*sigma^2*E[L] by numerical integration or Monte Carlo, for both estimators.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "2-line Gaussian Poincare + ||grad L|| <= 2||g-theta|| (proof sketch in statement)."
+  },
+  {
+    "record_id": "bench-structured-1.g-d93f915e94dd75fe",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "information-theory",
+      "probability"
+    ],
+    "mode": "structured",
+    "statement": "Sharpness of the range p <= 2 in conjecture 1. Take n = 2, with X_1 and X_2 independent uniform on {0,1}, and phi_p(x) = x^p for p > 2. Define m0 = 1 + s, m1 = 1 - s, d0 = d(1 - (p-2)s), d1 = d(1 + (p-2)s). Set f(0,0) = m0 - d0, f(0,1) = m0 + d0, f(1,0) = m1 - d1, f(1,1) = m1 + d1, where the first argument is X_1. With F(S) = Ent_p(E[f|X_S]), claim: for d = 0.02, s = 0.1 and every p in [2.1, 4], the supermodularity inequality fails strictly: F({1,2}) + F(empty set) < F({1}) + F({2}). Equivalently, (Ent^Y(h_0) + Ent^Y(h_1))/2 < Ent^Y((h_0 + h_1)/2), where h_x = f(x,.). Heuristic: on the two-point space, Ent_p(m ± d) has a Hessian in (m,d) whose determinant is proportional to (p-2)(1-p)d^2 < 0 for small d. The direction (1, -(p-2)d) is negative. Hand checks at p = 2.5, 3, 4 confirm a strict violation. At p = 3 with these parameters, avg = 0.001188 < 0.0012 = mix.",
+    "objects": [
+      "power entropy Ent_p with phi(x) = x^p",
+      "two-point product space {0,1}^2",
+      "supermodularity defect F({1,2}) + F(empty) - F({1}) - F({2})"
+    ],
+    "assumptions": [
+      "X_1 and X_2 are independent and uniform on {0,1}",
+      "phi(x) = x^p, convex for p > 2",
+      "d = 0.02 and s = 0.1, so f > 0"
+    ],
+    "domain_of_validity": "p in [2.1, 4] with d = 0.02 and s = 0.1. (For every p > 2, some sufficiently small d and s should give a violation; this is unverified beyond local expansion.)",
+    "instance_family": "p: a rational in [2.1, 4]; d: fixed at 0.02; s: fixed at 0.1",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "known_textbook",
+    "audit_reason": "Latala-Oleszkiewicz (2000) / Boucheron-Lugosi-Massart Ch. 14 phi-entropy convexity counterexample for p>2."
+  },
+  {
+    "record_id": "bench-structured-1.g-e9817e4e8d717732",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "gradient-flows",
+      "kernels"
+    ],
+    "mode": "structured",
+    "statement": "A Jensen/HWI-type lower bound for heat-kernel MMD in terms of chi-squared divergence and its Dirichlet energy. Work on the circle T = R/Z with uniform measure pi and the heat semigroup P_s = exp(s*Delta). Let the kernel be the periodised Gaussian k_t(x,y) = p_t(x,y) = sum_{m in Z} exp(-4 pi^2 m^2 t) exp(2 pi i m (x-y)). Let mu = h dpi with h != 1. Set chi2 = integral of (h-1)^2 dpi and I2 = integral of |h'|^2 dpi. Then for every t > 0 the lower bound MMD_{k_t}(mu,pi)^2 >= chi2 * exp(-t * I2 / chi2) holds (inequality direction: >=). Together with the spectral-gap upper bound MMD_{k_t}(mu,pi)^2 <= chi2 * exp(-4 pi^2 t), this brackets the kernel discrepancy. More strongly, t -> log MMD_{k_t}(mu,pi)^2 is convex on (0, infinity). The lower bound is the tangent line of this convex function at t = 0, whose slope -I2/chi2 is the Dirichlet-form dissipation rate. Status: provable from Jensen's inequality applied to the spectral measure of h-1. It is stated here because the MMD reading, not the inequality itself, is the cross-domain content.",
+    "objects": [
+      "heat semigroup on the circle",
+      "periodised Gaussian heat kernel as a reproducing kernel",
+      "maximum mean discrepancy",
+      "chi-squared divergence",
+      "Dirichlet form / chi2-Fisher information",
+      "spectral measure of h-1",
+      "log-convexity of semigroup norms"
+    ],
+    "assumptions": [
+      "pi is the uniform probability measure on R/Z",
+      "mu = h dpi with h >= 0, integral of h dpi = 1, h in H^1(T), h not identically 1",
+      "k_t(x,y) = sum_m exp(-4 pi^2 m^2 t) exp(2 pi i m (x-y)), which is the transition density of exp(t*Delta) with respect to pi",
+      "MMD_{k}(mu,pi)^2 = double integral of k d(mu-pi) d(mu-pi), which equals the squared L2(pi) norm of P_{t/2}(h-1)",
+      "Delta has eigenvalues -4 pi^2 m^2 on exp(2 pi i m x)"
+    ],
+    "domain_of_validity": "All t > 0 and all h in H^1(T) that are probability densities with h != 1. The upper bound uses only integral of (h-1) = 0.",
+    "instance_family": "M: an integer in 1..6; a: a list of M rationals a_1..a_M, each in [-1/M, 1/M], not all zero (density h(x) = 1 + sum_{m=1}^{M} a_m cos(2 pi m x), which is nonnegative); t: a rational in (0, 1]. Closed forms: chi2 = sum a_m^2/2, I2 = sum 4 pi^2 m^2 a_m^2/2, MMD^2 = sum exp(-4 pi^2 m^2 t) a_m^2/2. Check chi2*exp(-t*I2/chi2) <= MMD^2 <= chi2*exp(-4 pi^2 t), and check convexity of log MMD^2 in t on a grid.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "1-line Jensen inequality on spectral measure of h-1 (statement admits status: provable from Jensen)."
+  },
+  {
+    "record_id": "bench-structured-1.g-ef71bcb1a7b65a9a",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "information-theory",
+      "probability"
+    ],
+    "mode": "structured",
+    "statement": "Let X_1,...,X_n be independent finite random variables, each with full support. Let f > 0 be a function of (X_1,...,X_n). For p in (1,2] put phi_p(x) = (x^p - x)/(p-1), and put phi_1(x) = x log x. Define Ent_p(g) = E phi_p(g) - phi_p(E g), and the set function F(S) = Ent_p(E[f | X_S]) for S a subset of [n], with F(empty set) = 0. Claim (supermodularity, the phi-entropy analogue of entropy submodularity, with the sign reversed): for every S and every distinct i, j not in S, F(S ∪ {i,j}) + F(S) >= F(S ∪ {i}) + F(S ∪ {j}). Consequence (Han-type): a_k = (1/(k*C(n,k))) * sum over |S| = k of F(S) is nondecreasing in k = 1..n, that is, a_k <= a_{k+1}. Reason for belief: conditioning on X_S reduces the claim to n = 2. For n = 2 the claim is equivalent to E_X Ent^Y(f(X,.)) >= Ent^Y(E_X f(X,.)), which is convexity of h -> Ent_phi(h). That convexity holds when 1/phi'' is concave (Latala–Oleszkiewicz), and so for every p in [1,2]. At p = 2 this is ANOVA supermodularity, and at p = 1 it is supermodularity of D(Q_S || P_S) for product P.",
+    "objects": [
+      "phi-entropy Ent_p",
+      "conditional expectation E[f|X_S]",
+      "set function on subsets of [n]",
+      "supermodularity",
+      "Han's inequality",
+      "Latala–Oleszkiewicz convexity of phi-entropy"
+    ],
+    "assumptions": [
+      "X_1..X_n are mutually independent",
+      "each X_i takes finitely many values, all with positive probability",
+      "f is strictly positive",
+      "p is in [1,2], with p = 1 meaning phi(x) = x log x",
+      "F(empty set) = 0"
+    ],
+    "domain_of_validity": "p in [1,2]; any n >= 2; any finite independent product law with full support; any f > 0",
+    "instance_family": "n: an integer in 2..4; m: an integer in 2..3 (alphabet size of every coordinate); p: a rational in [1, 2] (p = 1 means x log x); w: a probability vector of length m with entries >= 0.05, used as the law of each coordinate; f: an array of m^n reals in [0.01, 10]; i, j: distinct integers in 1..n; S: any subset of [n] not containing i or j",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "known_textbook",
+    "audit_reason": "Latala-Oleszkiewicz (2000) / Boucheron-Lugosi-Massart Ch. 14 phi-entropy tensorisation for p in [1,2]."
+  },
+  {
+    "record_id": "bench-structured-1.g-f61aca1327f75e22",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "gradient-flows",
+      "kernels"
+    ],
+    "mode": "structured",
+    "statement": "A Stein-Lojasiewicz inequality (not a Stein-LSI) on Gaussians, with a sharp exponent and a sharp failure region. Let pi = N(0,1) on R and k(x,y) = exp(-(x-y)^2/(2 l^2)). For mu = N(m, s^2), use the closed form KSD^2(mu|pi) = m^2 (1+r)^(-1/2) + a^2 s^2 r / (2 (1+r)^(3/2)), where r = 2 s^2 / l^2 and a = 1/s^2 - 1. Also KL(mu|pi) = (s^2 + m^2 - 1 - log s^2)/2. Part (a): on the over-dispersed half {s >= 1, m in R}, KL <= C(l) * (KSD^2 + KSD^4) with C(l) = (1+r0)^(3/2)/r0 + 4/l^2, where r0 = 2/l^2. Part (b): the exponent 4 is optimal. For every p < 4, sup over {s >= 1} of KL/(KSD^2 + KSD^p) is infinite, and along m = 0, s -> infinity, KL/KSD^4 -> 4/l^2. Part (c): on the under-dispersed side s < 1, no inequality KL <= Phi(KSD^2) with Phi finite-valued holds. As s -> 0 with m fixed, KSD^2 -> m^2 + 1/l^2 stays bounded while KL -> infinity. So kernelised Fisher information controls KL only through a degenerate (Lojasiewicz-type, exponent 1/2 in KSD^2) inequality, and only on the over-dispersed side.",
+    "objects": [
+      "kernel Stein discrepancy with Gaussian kernel",
+      "Kullback-Leibler divergence",
+      "logarithmic Sobolev inequality",
+      "Lojasiewicz inequality",
+      "SVGD dissipation",
+      "Gaussian family N(m, s^2)"
+    ],
+    "assumptions": [
+      "dimension d = 1",
+      "target pi = N(0,1), score -x",
+      "kernel k(x,y) = exp(-(x-y)^2/(2 l^2)) with l > 0",
+      "KSD^2(mu|pi) = double integral of k(x,y) delta(x) delta(y) dmu(x) dmu(y), with delta = (log pi)' - (log mu)'; this equals the RKHS-unit-ball supremum of (E_mu[f' - x f])^2 by the Stein identity",
+      "mu ranges over nondegenerate Gaussians N(m, s^2)"
+    ],
+    "domain_of_validity": "l in (0, infinity). Part (a): m in R and s in [1, infinity). Part (b): s >= 1. Part (c): s in (0, 1).",
+    "instance_family": "l: a rational in [0.1, 10]; m: a rational in [-20, 20]; s: a rational in [0.01, 200]. Use the closed forms for KSD^2 and KL above. Check (a) on s >= 1. Check (b) via the ratio KL/KSD^4 for m = 0 and s in {10, 100, 1000}. Check (c) via KSD^2 and KL for s in {0.1, 0.01, 0.001}.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "Elementary 1D algebra on closed-form Gaussian RBF-KSD vs KL; failure of RBF-KSD is known."
+  },
+  {
+    "record_id": "bench-structured-1.g-fd93c634455fe647",
+    "source_run": "bench-structured-1",
+    "pair": [
+      "gradient-flows",
+      "probability"
+    ],
+    "mode": "structured",
+    "statement": "Discrete Bakry–Émery for the unadjusted Langevin algorithm (ULA) on Gaussian targets. This combines the descent-lemma step restriction with KL/χ² contraction. Let A be symmetric positive definite on R^d with eigenvalues a_1,...,a_d, and let π = N(0, A^{-1}). Run ULA: X_{k+1} = X_k − h A X_k + sqrt(2h) ξ_k, where ξ_k ~ N(0, I_d) are i.i.d. Its invariant law is π_h = N(0, V_h) with V_h = (A(I − hA/2))^{-1}. Set r(h) = max_i |1 − h a_i|. Claim: for every initial law ρ_0 with D(ρ_0‖π_h) < ∞, D(ρ_k‖π_h) ≤ r(h)^{2k} D(ρ_0‖π_h) for all k ≥ 0. The same holds with χ² in place of D. The factor r(h)^{2k} cannot be lowered: equality holds when ρ_0 = N(m, V_h) with m an eigenvector of A for an eigenvalue attaining r(h).",
+    "objects": [
+      "unadjusted Langevin algorithm",
+      "Gaussian measure N(0,A^{-1})",
+      "biased invariant law π_h",
+      "relative entropy D",
+      "chi-square divergence",
+      "Mehler kernel",
+      "descent-lemma step restriction h<2/L"
+    ],
+    "assumptions": [
+      "A is real symmetric positive definite",
+      "0 < h < 2/max_i a_i, so that r(h) < 1 and π_h exists",
+      "ρ_0 is a Borel probability measure on R^d with D(ρ_0‖π_h) < ∞ (finite χ² for the χ² claim)",
+      "ξ_k are i.i.d. N(0, I_d) and independent of X_0"
+    ],
+    "domain_of_validity": "All d ≥ 1, all SPD A, all h in (0, 2/λ_max(A)), all integers k ≥ 0, all initial laws with finite divergence to π_h. The test family checks only Gaussian ρ_0, where everything is in closed form: m_k = C^k m, Σ_{k+1} = C Σ_k C + 2h I, with C = I − hA.",
+    "instance_family": "d: integer in 1..4; a: list of d reals in [0.1, 5] (A = diag(a)); h: real in (0, 2/max(a)); m: list of d reals in [-3, 3]; B: d-by-d real matrix with entries in [-2, 2] (Sigma = B B^T + 0.01 I, the initial covariance, generally not commuting with A); k: integer in 1..20",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "known_textbook",
+    "audit_reason": "Classical Gaussian AR(1) / Mehler strong data-processing KL/chi^2 contraction for ULA."
+  },
+  {
+    "record_id": "smoke-itopt-3.g-213445d020747bc8",
+    "source_run": "smoke-itopt-3",
+    "pair": [
+      "information-theory",
+      "optimisation"
+    ],
+    "mode": "structured",
+    "statement": "Gaussian smoothing preserves semi-log-convexity with the inf-convolution law of curvature. The proof route crosses Tweedie's formula and Cramer-Rao (information theory) with the Moreau-envelope bound Hess M_lambda f <= (1/L + lambda)^(-1) I (optimisation). Let p = e^{-V}/Z be a probability density on R^n. Let V be C^2 with Hess V(x) <= L*I for all x and some L > 0; V need not be convex. Let p_t = p * N(0, t I_n) be the density of X + sqrt(t) Z, with Z standard Gaussian independent of X. Claim: for every t > 0 and every y in R^n, -Hess log p_t(y) <= (L/(1 + L*t)) * I_n = (1/L + t)^(-1) * I_n in the Loewner order. This is exactly the curvature bound of the Moreau envelope of an L-smooth function at parameter lambda = t. Equality holds when X is Gaussian with covariance I/L.",
+    "objects": [
+      "log-density of Gaussian-smoothed random vector p_t",
+      "Hessian of log p_t (Tweedie second-order formula: Hess log p_t = Cov(X|Y)/t^2 - I/t)",
+      "posterior covariance Cov(X | X + sqrt(t) Z = y)",
+      "Cramer-Rao lower bound Cov >= J^{-1} for location families",
+      "Moreau envelope curvature bound (1/L + lambda)^{-1}",
+      "smoothness constant L"
+    ],
+    "assumptions": [
+      "X has a density p = exp(-V)/Z on R^n with V twice continuously differentiable",
+      "Hess V(x) <= L*I_n for all x, with 0 < L < infinity (V need not be convex)",
+      "X has finite second moments",
+      "for each y the posterior density, proportional to exp(-V(x) - |x-y|^2/(2t)), has finite Fisher information and satisfies the integration-by-parts regularity needed for the location Cramer-Rao bound",
+      "t > 0"
+    ],
+    "domain_of_validity": "All n >= 1, all t > 0 and all y in R^n, for densities exp(-V) with V in C^2(R^n), Hess V <= L*I for some L > 0, and finite second moments. Log-concavity is not required.",
+    "instance_family": "n = 1; V(x) = a*x^2/2 + b*log(cosh(x - c)), so V''(x) = a + b*sech(x - c)^2 and L = a + max(b, 0). a: a real in (0, 3]; b: a real in [-3, 3] (negative b gives nonconvex V when a + b < 0 is allowed near x = c); c: a real in [-2, 2]; t: a real in (0, 4]; y: a real in [-6, 6]. Compute p_t and its second log-derivative by numerical quadrature and check -(log p_t)''(y) <= L/(1 + L*t).",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "known_textbook",
+    "audit_reason": "Gaussian smoothing preserves semi-log-convexity via Tweedie/Cramer-Rao (Brascamp-Lieb / Cattiaux-Guillin)."
+  },
+  {
+    "record_id": "smoke-itopt-5.g-30c05d49300c0938-sf73b35",
+    "source_run": "smoke-itopt-5",
+    "pair": [
+      "information-theory",
+      "optimisation"
+    ],
+    "mode": "structured",
+    "statement": "Let n >= 1, lam > 0, eps > 0 and L >= 0 be fixed reals, and let f: R^n -> R be convex and differentiable with L-Lipschitz gradient. For s > 0 let G_s(z) = (2*pi*s)^(-n/2) * exp(-||z||^2/(2*s)) be the normalised N(0, s*I_n) density, where ||.|| is the Euclidean norm. For x in R^n define the Gibbs-smoothed value f_eps(x) = -eps * ln( integral over y in R^n of exp(-f(y)/eps) * G_{lam*eps}(x - y) dy ), and the Moreau envelope M_{lam f}(x) = min over y in R^n of { f(y) + ||x - y||^2/(2*lam) }. The minimum exists and is attained at a unique point, because the objective is (1/lam)-strongly convex. Claim: for every x in R^n, both non-strict inequalities hold: (A) M_{lam f}(x) <= f_eps(x), and (B) f_eps(x) <= M_{lam f}(x) + (n*eps/2) * ln(1 + lam*L). Moreover, for every a in R^n, inequality (B) holds with equality for all x when f(y) = (L/2)*||y - a||^2. Equivalently, writing h_x(y) = f(y) + ||x - y||^2/(2*lam), f_eps(x) = -eps * ln( (2*pi*lam*eps)^(-n/2) * integral of exp(-h_x(y)/eps) dy ). Inequality (A) follows from h_x(y) >= M_{lam f}(x) + ||y - y*||^2/(2*lam). Inequality (B) follows from h_x(y) <= M_{lam f}(x) + ((L + 1/lam)/2)*||y - y*||^2, where y* is the minimiser of h_x.",
+    "objects": [
+      "Euclidean norm ||.|| on R^n",
+      "normalised Gaussian kernel G_s(z) = (2*pi*s)^(-n/2) * exp(-||z||^2/(2*s)), used with s = lam*eps",
+      "Gibbs-smoothed value (free energy) f_eps(x) = -eps * ln( integral over R^n of exp(-f(y)/eps) * G_{lam*eps}(x - y) dy ), with natural logarithm",
+      "Moreau envelope M_{lam f}(x) = min over y in R^n of { f(y) + ||x - y||^2/(2*lam) }",
+      "proximal objective h_x(y) = f(y) + ||x - y||^2/(2*lam), which is (1/lam)-strongly convex and (L + 1/lam)-smooth in y, with unique minimiser y*",
+      "error term (n*eps/2) * ln(1 + lam*L)"
+    ],
+    "assumptions": [
+      "f: R^n -> R is convex and differentiable on all of R^n, and its gradient is L-Lipschitz: ||grad f(y) - grad f(z)|| <= L*||y - z|| for all y, z, with L >= 0",
+      "lam > 0 and eps > 0 are fixed reals",
+      "the integral defining f_eps(x) is finite and positive for every x. This holds automatically: a convex f is bounded below by an affine function, so exp(-f/eps) grows at most exponentially, and the Gaussian factor dominates it",
+      "all logarithms are natural logarithms",
+      "the Gaussian kernel is normalised: G_s(z) = (2*pi*s)^(-n/2) * exp(-||z||^2/(2*s)), with variance s = lam*eps in each coordinate",
+      "both claimed inequalities are non-strict (<=)",
+      "the equality statement concerns only the upper inequality (B), and only for f(y) = (L/2)*||y - a||^2 with a in R^n arbitrary"
+    ],
+    "domain_of_validity": "all integers n >= 1; all reals lam > 0, eps > 0, L >= 0; all x in R^n; every f: R^n -> R that is convex, differentiable, and has an L-Lipschitz gradient on R^n",
+    "instance_family": "n = 1 and f(y) = c * ln(cosh(y)). This f is convex with f''(y) = c * sech(y)^2 in (0, c], so it is L-smooth with L = c. Parameters: c, a real in (0, 5]; lam, a real in (0, 5]; eps, a real in (0, 2]; x, a real in [-5, 5]. To evaluate f_eps(x), compute -eps * ln( integral over y in R of exp(-c*ln(cosh(y))/eps) * (2*pi*lam*eps)^(-1/2) * exp(-(x - y)^2/(2*lam*eps)) dy ) by 1-D numerical quadrature. To evaluate M_{lam f}(x), set it equal to c*ln(cosh(ystar)) + (x - ystar)^2/(2*lam), where ystar is the unique real root of c*tanh(y) + (y - x)/lam = 0. Check M_{lam f}(x) <= f_eps(x) <= M_{lam f}(x) + (eps/2)*ln(1 + lam*c), up to a small numerical tolerance such as 1e-8 relative to the magnitudes involved.",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "2-line quadratic upper/lower squeeze inside Gaussian integral (proof in statement)."
+  },
+  {
+    "record_id": "smoke-itopt-5.g-cc42bdbeb62272ce",
+    "source_run": "smoke-itopt-5",
+    "pair": [
+      "information-theory",
+      "optimisation"
+    ],
+    "mode": "structured",
+    "statement": "Use the setting of the first conjecture, with f convex but not necessarily smooth. Let Y_x be the Gibbs posterior with density proportional to exp(-(f(y) + ||x - y||^2/(2 lam))/eps), and let prox_{lam f}(x) be its mode. Then grad f_eps(x) = (x - E[Y_x])/lam, which is a Tweedie / I-MMSE-type identity, and grad M_{lam f}(x) = (x - prox_{lam f}(x))/lam. The conjecture is that for all x in R^n, ||grad f_eps(x) - grad M_{lam f}(x)|| <= sqrt(n*eps/lam), with the norm Euclidean, and equivalently ||E[Y_x] - prox_{lam f}(x)|| <= sqrt(n*lam*eps). So the posterior-mean denoiser converges to the proximal map at rate sqrt(eps) uniformly in x, independently of any smoothness of f.",
+    "objects": [
+      "Gibbs posterior Y_x",
+      "posterior mean (MMSE denoiser)",
+      "proximal map prox_{lam f}",
+      "Moreau envelope gradient",
+      "Danskin/envelope theorem applied to the log-partition function"
+    ],
+    "assumptions": [
+      "f: R^n -> R is convex and finite everywhere",
+      "lam > 0 and eps > 0",
+      "Y_x has a finite second moment, which holds because the potential is (1/lam)-strongly convex",
+      "the Euclidean norm is used"
+    ],
+    "domain_of_validity": "all n >= 1, lam > 0, eps > 0, x in R^n, f convex and finite on R^n",
+    "instance_family": "n = 1; f(y) = c*log(cosh(y)) or f(y) = c*|y| (choose with kind: an integer in {0, 1}, where 0 means log cosh and 1 means absolute value); c: a real in (0, 5]; lam: a real in (0, 5]; eps: a real in (0, 2]; x: a real in [-5, 5]. Compute E[Y_x] by quadrature. prox_{lam f}(x) is the root of c*tanh(y) + (y - x)/lam = 0, or the soft-threshold sign(x)*max(|x| - lam*c, 0).",
+    "provenance_family": "claude",
+    "expected": "reject",
+    "category": "paper_trivial",
+    "audit_reason": "Same 2-line Stein/strong-convexity Gibbs posterior mean-to-mode bound as g-96329f17."
+  }
+]

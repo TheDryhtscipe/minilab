@@ -114,6 +114,7 @@ def test_status_transitions(tmp_path: Path, final: Status) -> None:
     assert FINAL_STATUSES == {
         Status.killed,
         Status.known,
+        Status.folklore,
         Status.proved,
         Status.trivial,
         Status.abandoned,

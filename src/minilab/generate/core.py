@@ -66,20 +66,30 @@ def domain_name(slug: str) -> str:
 
 
 JSON_INSTRUCTIONS = """Reply with one JSON object and nothing else, of the form
-{"conjectures": [ ... ]}. Each conjecture is an object with these keys:
+{"conjectures": [ ... ]}. Every conjecture must be completely self-contained
+(never refer to "the first conjecture", "conjecture 1", or "as above"), must
+use standard canonical mathematical terminology in "statement" and "objects",
+and must not already include its own short proof or define a pure-limit
+margin identically 0. Each conjecture is an object with these keys:
 
 - "statement": the conjecture in a few precise sentences, with the direction of
   every inequality stated.
-- "objects": a list of strings, the mathematical objects it uses.
+- "objects": a list of strings, the canonical mathematical objects it uses.
 - "assumptions": a list of strings, every assumption it needs, one per item.
 - "domain_of_validity": the exact range of the quantities where it is claimed.
-- "instance_family": a finite, computable family of test instances on which code
-  can check the claim, such as a fixed dimension, a discretisation, or a
-  parametric family. Name each parameter as a plain identifier (letters, digits,
-  and underscores) and give its type and range, for example
-  "p: a rational in (0, 1); n: an integer in 2..8". Code that tests the
-  conjecture will use exactly these names. Use null if the claim has no such
-  family."""
+- "instance_family": a finite, computable family of test instances with a
+  non-degenerate falsifiable margin (such as a fixed dimension, a
+  discretisation, or a parametric family). Name each parameter as a plain
+  identifier (letters, digits, and underscores) and give its type and range,
+  for example "p: a rational in (0, 1); n: an integer in 2..8". Code that
+  tests the conjecture will use exactly these names. Use null if the claim has
+  no such family.
+- "closest_known": the closest classical or published theorem/bound in standard
+  terminology.
+- "obstruction": the exact missing hypothesis, sharp constant, or failure of a
+  standard proof technique that prevents "closest_known" from proving this claim.
+- "analogy": optional brief cross-domain intuition or metaphor (kept separate from
+  the canonical statement and objects)."""
 
 
 def json_instructions(n: int) -> str:
@@ -250,6 +260,19 @@ class Generation:
         steps = cast(list[JsonValue], [s.model_dump(mode="json") for s in self.steps])
         records: list[Record] = []
         for index, conjecture in enumerate(conjectures[: self.n]):
+            gen_data: dict[str, JsonValue] = {
+                "mode": self.mode,
+                "family": self.family.value,
+                "index": index,
+                "steps": steps,
+            }
+            for key, value in (
+                ("closest_known", conjecture.closest_known),
+                ("obstruction", conjecture.obstruction),
+                ("analogy", conjecture.analogy),
+            ):
+                if value is not None and value.strip():
+                    gen_data[key] = value
             record = Record(
                 id=self._record_id(conjecture),
                 run_id=self.run_id,
@@ -266,12 +289,7 @@ class Generation:
                 stages={
                     Stage.generator: StageOutput(
                         written_at=datetime.now(UTC),
-                        data={
-                            "mode": self.mode,
-                            "family": self.family.value,
-                            "index": index,
-                            "steps": steps,
-                        },
+                        data=gen_data,
                     )
                 },
             )

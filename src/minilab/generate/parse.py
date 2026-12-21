@@ -14,10 +14,31 @@ the caller logs those and drops them.
 import json
 import re
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 _FENCE = re.compile(r"```[ \t]*[A-Za-z0-9_+-]*[ \t]*\n(?P<body>.*?)\n?```", re.DOTALL)
 _ITEMS: TypeAdapter[list[JsonValue]] = TypeAdapter(list[JsonValue])
+_SIBLING_REF = re.compile(
+    r"\b(?:in|from|of|see|as\s+in)\s+(?:the\s+)?(?:first|second|third|above|previous)\s+conjecture\b"
+    r"|\bconjecture\s+[1-9]\b"
+    r"|\bsetting\s+of\s+(?:the\s+)?(?:first|second|third|previous|above)\s+conjecture\b",
+    re.IGNORECASE,
+)
+_ZERO_MARGIN_LIMIT = re.compile(
+    r"\b(?:pass/fail|per-instance(?:\s+pass/fail)?)\s+margin\s+(?:is|of)\s+"
+    r"(?:defined\s+to\s+be\s+|identically\s+)?0\b"
+    r"|\bpure\s+limit\s+statements?\b"
+    r"|\bno\s+inequality\s+and\s+no\s+error\s+bound\b",
+    re.IGNORECASE,
+)
 
 
 class ParseFailure(ValueError):
@@ -38,6 +59,22 @@ class Conjecture(BaseModel):
     assumptions: list[str]
     domain_of_validity: str = Field(min_length=1)
     instance_family: str | None = None
+    closest_known: str | None = None
+    obstruction: str | None = None
+    analogy: str | None = None
+
+    @model_validator(mode="after")
+    def _reject_non_self_contained_or_zero_margin(self) -> "Conjecture":
+        joined = " ".join(
+            [self.statement, self.domain_of_validity, self.instance_family or "", *self.assumptions]
+        )
+        if _SIBLING_REF.search(joined):
+            raise ValueError(
+                "conjecture must be self-contained and not reference another conjecture"
+            )
+        if _ZERO_MARGIN_LIMIT.search(joined):
+            raise ValueError("pure-limit claim with identically zero margin is not falsifiable")
+        return self
 
 
 class _Envelope(BaseModel):

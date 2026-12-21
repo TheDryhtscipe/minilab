@@ -852,6 +852,8 @@ def test_pick_checker_coerces_strings() -> None:
 def test_role_stage_map() -> None:
     assert ROLE_STAGE == {
         Role.generate: Stage.generator,
+        Role.referee: Stage.referee,
+        Role.referee_verify: Stage.referee,
         Role.encode: Stage.encoding,
         Role.reformulate: Stage.falsifier,
         Role.mechanism: Stage.falsifier,

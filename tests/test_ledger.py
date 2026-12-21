@@ -499,8 +499,15 @@ def test_charge_refuses_pair_or_family_outside_manifest(store: RecordStore) -> N
 
 @pytest.mark.parametrize(
     "status",
-    [Status.proposed, Status.ambiguous, Status.abandoned, Status.known, Status.trivial,
-     Status.untestable],
+    [
+        Status.proposed,
+        Status.ambiguous,
+        Status.abandoned,
+        Status.known,
+        Status.folklore,
+        Status.trivial,
+        Status.untestable,
+    ],
 )
 def test_review_refuses_records_that_are_never_queued(store: RecordStore, status: Status) -> None:
     store.create(_record("a", status=status))

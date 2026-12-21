@@ -53,12 +53,24 @@ from minilab.pipeline import (
     DriverSettings,
     RunBusy,
     RunOutcome,
+    default_runners,
     drive,
+    load_settings,
     start_run,
 )
 from minilab.queue import NotInQueue, QueueItem, Verdict, mark_shown, queue_items
 from minilab.queue import review as review_item
 from minilab.records import RETIRED_FAMILIES, Family, RecordStore, Stage, run_of
+from minilab.referee import (
+    RefereePacket,
+    SameFamilyReferee,
+    export_run_packet,
+    export_standalone_packet,
+    format_referee_prompt,
+    import_run_verdicts,
+    import_standalone_verdicts,
+    summarize_standalone_verdicts,
+)
 from minilab.run import (
     DEFAULT_MODELS,
     ManifestExists,
@@ -102,6 +114,7 @@ def format_item(position: int, item: QueueItem) -> str:
 
     roundtrip = data(Stage.formaliser, "roundtrip")
     audit = data(Stage.formaliser, "audit")
+    referee = stages.get(Stage.referee)
     literature = stages.get(Stage.literature)
     evidence: list[str] = []
     for key in ("coverage", "certificate"):
@@ -125,6 +138,22 @@ def format_item(position: int, item: QueueItem) -> str:
         _section("Literature notes", "" if literature is None else literature.notes),
         _section("Evidence", "\n".join(evidence)),
     ]
+    if referee is not None:
+        delta = referee.data.get("novelty_delta")
+        terms = referee.data.get("canonical_terms")
+        delta_lines: list[str] = []
+        if isinstance(delta, dict):
+            closest = delta.get("closest_known")
+            claimed = delta.get("claimed_delta")
+            if isinstance(closest, str) and closest.strip():
+                delta_lines.append(f"closest known: {closest}")
+            if isinstance(claimed, str) and claimed.strip():
+                delta_lines.append(f"claimed delta: {claimed}")
+        if isinstance(terms, list) and terms:
+            shown_terms = ", ".join(str(t) for t in terms)
+            delta_lines.append(f"canonical terms: {shown_terms}")
+        if delta_lines:
+            lines.append(_section("Novelty delta", "\n".join(delta_lines)))
     if mechanism is not None:
         lines.append(_section("Mechanism", _json(mechanism)))
     if data(Stage.triviality, "held") is True:
@@ -254,6 +283,11 @@ def _print_outcome(outcome: RunOutcome, root: Path) -> None:
         typer.echo(f"Pair {pair[0]} x {pair[1]} reached its token budget.")
     if outcome.unsynced:
         typer.echo(f"{outcome.unsynced} finished records are not yet in MuninnDB; resume retries.")
+    if outcome.waiting:
+        typer.echo(
+            f"{len(outcome.waiting)} record(s) waiting for interactive refereeing: "
+            f"minilab referee export --run {run_id} --root {root}"
+        )
     if outcome.finished:
         typer.echo(f"Run {run_id} finished. See the queue: minilab queue {run_id} --root {root}")
     else:
@@ -264,8 +298,15 @@ def _print_outcome(outcome: RunOutcome, root: Path) -> None:
 
 def _drive(store: RecordStore, run_id: str) -> RunOutcome:
     try:
-        memory = MemoryClient(load_manifest(store.root, run_id), McpTransport())
-        return drive(store, run_id, memory=memory)
+        manifest = load_manifest(store.root, run_id)
+        settings = load_settings(store, run_id)
+        memory = MemoryClient(manifest, McpTransport())
+        return drive(
+            store,
+            run_id,
+            runners=default_runners(auto_referee=settings.auto_referee),
+            memory=memory,
+        )
     except (RunBusy, BenchmarkRefused, FileNotFoundError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -301,6 +342,20 @@ def run(
             "--benchmark", help="Refuse the run unless it meets the benchmark's blinding."
         ),
     ] = False,
+    referee: Annotated[
+        bool,
+        typer.Option(
+            "--referee/--no-referee",
+            help="Gate records at Stage.referee before encoding.",
+        ),
+    ] = True,
+    auto_referee: Annotated[
+        bool,
+        typer.Option(
+            "--auto-referee/--interactive-referee",
+            help="Run automated Codex refereeing instead of pausing for interactive import.",
+        ),
+    ] = False,
     root: RootOption = None,
 ) -> None:
     """Start a run: write its manifest, then generate and run every record's stages."""
@@ -327,7 +382,11 @@ def run(
             started=datetime.now(UTC),
         )
         settings = DriverSettings(
-            conjectures_per_family=conjectures_per_family, seed=seed, benchmark=benchmark
+            conjectures_per_family=conjectures_per_family,
+            seed=seed,
+            benchmark=benchmark,
+            referee=referee,
+            auto_referee=auto_referee,
         )
         start_run(store, manifest, settings)
     except (BenchmarkRefused, ManifestExists, ValueError, OSError) as exc:
@@ -546,3 +605,131 @@ def grade_tally(
             "which count it means."
         )
     typer.echo("The decision is the user's.")
+
+
+# --- interactive referee packet export and import ---
+
+referee_app = typer.Typer(
+    no_args_is_help=True,
+    help="Export conjectures for interactive cross-family refereeing and import verdicts.",
+)
+app.add_typer(referee_app, name="referee")
+
+
+@referee_app.command("export")
+def referee_export(
+    run_id: Annotated[
+        str | None, typer.Option("--run", help="Run ID whose pending proposed records to export.")
+    ] = None,
+    input_path: Annotated[
+        Path | None, typer.Option("--input", help="Standalone conjectures JSON file to export.")
+    ] = None,
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Write the JSON packet here (default: stdout).")
+    ] = None,
+    prompt_out: Annotated[
+        Path | None,
+        typer.Option("--prompt-out", help="Also write the paste-ready referee prompt text here."),
+    ] = None,
+    author_family: Annotated[
+        Family | None,
+        typer.Option("--author-family", help="Author family for standalone conjectures."),
+    ] = None,
+    author_model: Annotated[
+        str | None,
+        typer.Option("--author-model", help="Author model name for standalone conjectures."),
+    ] = None,
+    blind: Annotated[
+        bool, typer.Option("--blind", help="Omit author family/model from the exported packet.")
+    ] = False,
+    root: RootOption = None,
+) -> None:
+    """Export a referee packet from a run or a standalone conjectures JSON file."""
+    if (run_id is None) == (input_path is None):
+        typer.echo("Error: pass exactly one of --run or --input.", err=True)
+        raise typer.Exit(code=1)
+    try:
+        if run_id is not None:
+            packet = export_run_packet(RecordStore(_root(root)), run_id, blind=blind)
+        else:
+            assert input_path is not None
+            raw: object = json.loads(input_path.read_text(encoding="utf-8"))
+            packet = export_standalone_packet(
+                raw,
+                author_family=author_family,
+                author_model=author_model,
+                blind=blind,
+            )
+    except (ValueError, OSError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    packet_json = packet.model_dump_json(indent=2)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(packet_json + "\n", encoding="utf-8")
+        typer.echo(f"Wrote {len(packet.items)} item(s) to {out}.")
+    else:
+        typer.echo(packet_json)
+
+    if prompt_out is not None:
+        prompt_out.parent.mkdir(parents=True, exist_ok=True)
+        prompt_out.write_text(format_referee_prompt(packet) + "\n", encoding="utf-8")
+        typer.echo(f"Wrote referee prompt to {prompt_out}.")
+
+
+@referee_app.command("import")
+def referee_import(
+    verdicts_path: Annotated[
+        Path, typer.Option("--verdicts", help="JSON file with the referee's verdicts.")
+    ],
+    run_id: Annotated[
+        str | None, typer.Option("--run", help="Run ID to record Stage.referee verdicts into.")
+    ] = None,
+    packet_path: Annotated[
+        Path | None, typer.Option("--packet", help="Standalone packet JSON exported earlier.")
+    ] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="Write standalone import summary JSON here (default: stdout)."),
+    ] = None,
+    root: RootOption = None,
+) -> None:
+    """Import interactive cross-family referee verdicts into a run or standalone summary."""
+    if (run_id is None) == (packet_path is None):
+        typer.echo("Error: pass exactly one of --run or --packet.", err=True)
+        raise typer.Exit(code=1)
+    try:
+        payload: object = json.loads(verdicts_path.read_text(encoding="utf-8"))
+        if run_id is not None:
+            results = import_run_verdicts(RecordStore(_root(root)), run_id, payload)
+            counts = {"pass": 0, "folklore": 0, "untestable": 0}
+            for output in results.values():
+                if output.verdict == "pass":
+                    counts["pass"] += 1
+                elif output.verdict == "untestable_limit":
+                    counts["untestable"] += 1
+                else:
+                    counts["folklore"] += 1
+            typer.echo(
+                f"Imported {len(results)} verdict(s) into {run_id}: "
+                f"{counts['pass']} pass, {counts['folklore']} folklore, "
+                f"{counts['untestable']} untestable."
+            )
+            return
+
+        assert packet_path is not None
+        packet = RefereePacket.model_validate_json(packet_path.read_bytes())
+        results = import_standalone_verdicts(packet, payload)
+        summary = summarize_standalone_verdicts(packet, results)
+    except (SameFamilyReferee, ValueError, KeyError, OSError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    text = json.dumps(summary, indent=2, ensure_ascii=False)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text + "\n", encoding="utf-8")
+        typer.echo(f"Wrote standalone referee summary to {out}.")
+    else:
+        typer.echo(text)

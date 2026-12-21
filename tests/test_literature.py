@@ -40,7 +40,16 @@ from minilab.literature.mathoverflow import search_mathoverflow
 from minilab.literature.pdf import PdfUnavailable, pdf_text
 from minilab.models.adapter import Budget
 from minilab.models.backends import ModelReply
-from minilab.records import ACTIVE_FAMILIES, Family, Provenance, Record, RecordStore, Stage, Status
+from minilab.records import (
+    ACTIVE_FAMILIES,
+    Family,
+    Provenance,
+    Record,
+    RecordStore,
+    Stage,
+    StageOutput,
+    Status,
+)
 from minilab.run import DEFAULT_MODELS, MemoryPolicy, RunManifest, default_models, save_manifest
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -1345,3 +1354,31 @@ def test_not_found_note_names_the_empty_sources(store: RecordStore, tmp_path: Pa
     assert out.empty == ["mathoverflow"]
     assert "No hits from mathoverflow" in out.notes
     assert "not_found" in out.notes
+
+
+def test_queries_prompt_and_fallback_seed_from_referee_canonical_terms() -> None:
+    refereed = make_record().model_copy(
+        update={
+            "stages": {
+                Stage.referee: StageOutput(
+                    written_at=datetime(2026, 12, 8, 12, 0, tzinfo=UTC),
+                    data={
+                        "canonical_terms": ["Brascamp-Lieb inequality", "Moreau envelope"],
+                        "novelty_delta": {
+                            "closest_known": "Saumard-Wellner convolution concavity",
+                            "claimed_delta": "Uniform epsilon bound",
+                        },
+                    },
+                )
+            }
+        }
+    )
+    prompt = lit_filter.queries_prompt(refereed)
+    assert "Brascamp-Lieb inequality" in prompt
+    assert "Moreau envelope" in prompt
+    assert "Saumard-Wellner convolution concavity" in prompt
+
+    fallback = lit_filter.fallback_queries(refereed)
+    assert ["Brascamp-Lieb inequality"] in fallback.arxiv
+    assert "Brascamp-Lieb inequality" in fallback.mathoverflow
+    assert "brascamp" in lit_filter.record_terms(refereed)

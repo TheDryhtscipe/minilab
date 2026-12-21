@@ -367,3 +367,59 @@ def test_earlier_statements_go_into_the_final_prompt_only(structured_ledger: Led
     assert "an earlier claim" not in elicit and "an earlier claim" not in abstract
     assert "- an earlier claim" in cross
     assert cross == cross_prompt(PAIR, "abstracted", 1, ["an earlier claim"])
+
+
+def test_prompts_require_novelty_fields_and_self_contained_canonical_claims() -> None:
+    for prompt in (plain_prompt(PAIR, 2), cross_prompt(PAIR, "abstracted", 2)):
+        assert "closest_known" in prompt
+        assert "obstruction" in prompt
+        assert "analogy" in prompt
+        assert "self-contained" in prompt.lower()
+        assert "canonical" in prompt.lower()
+
+
+def test_parse_rejects_sibling_cross_references_and_zero_margin_pure_limits() -> None:
+    ref_sibling = conjecture(
+        statement="With S, M, mu as in the first conjecture, Hess S(x) <= L I."
+    )
+    ref_num = conjecture(statement="Sharpness of the range p <= 2 in conjecture 1.")
+    zero_margin = conjecture(
+        statement=(
+            "Both parts are pure limit statements, and its pass/fail margin is defined to be 0."
+        )
+    )
+    in_instance_family = conjecture(
+        instance_family="See conjecture 1; per-instance margin is identically 0."
+    )
+    valid_ml_margin = conjecture(
+        statement="For any separable dataset whose margin is 0 at initialization, GD converges."
+    )
+    items, failures = parse_conjectures(
+        reply_of(ref_sibling, ref_num, zero_margin, in_instance_family, valid_ml_margin, GOOD)
+    )
+    assert [c.statement for c in items] == [valid_ml_margin["statement"], GOOD["statement"]]
+    assert len(failures) == 4
+
+
+def test_generate_stores_closest_known_obstruction_and_analogy_in_stage_data(
+    plain_ledger: Ledger,
+) -> None:
+    enriched = conjecture(
+        closest_known="Jensen's inequality on binary entropy",
+        obstruction="Constant factor degrades near boundary p -> 0",
+        analogy="Invertebrate crocodile waddle on simplex corners",
+    )
+    backend = FakeBackend(Family.claude, in_turn(reply_of(enriched)))
+    records = generate_plain(
+        PAIR,
+        Family.claude,
+        1,
+        ledger=plain_ledger,
+        budget=BUDGET,
+        backends={Family.claude: backend},
+    )
+    assert len(records) == 1
+    data = records[0].stages[Stage.generator].data
+    assert data["closest_known"] == "Jensen's inequality on binary entropy"
+    assert data["obstruction"] == "Constant factor degrades near boundary p -> 0"
+    assert data["analogy"] == "Invertebrate crocodile waddle on simplex corners"

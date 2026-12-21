@@ -201,6 +201,7 @@ def test_queue_membership(store: RecordStore) -> None:
         _new(store, "untestable", instance_family=None),
         _with_status(store, "ambiguous", Status.ambiguous),
         _with_status(store, "known", Status.known),
+        _with_status(store, "folklore", Status.folklore),
         _with_status(store, "abandoned", Status.abandoned),
         _trivial(store, "trivial"),
         _survivor(store, "survivor-no-coverage", None),

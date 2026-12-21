@@ -12,11 +12,11 @@ can be called again (`minilab resume`) to continue after any stop:
    must not generate it again). Under the `pair` or `all` memory policy, the
    pair's earlier records are recalled first and their statements go into
    the prompt; under `blind`, nothing is read.
-2. **Run each record's stages** in `RECORD_STAGES` order: encoding,
-   falsifier, literature, formaliser, triviality, prover. Each record
-   stops at its first final status, or when it is `ambiguous` (its sharper
-   child record, made by the encoding stage, is run instead). Child records
-   that appear while the driver runs are picked up in the same call.
+2. **Run each record's stages** in `record_stages` order: referee (when
+   enabled), encoding, falsifier, literature, formaliser, triviality, prover.
+   Each record stops at its first final status, or when it is `ambiguous` (its
+   sharper child record, made by the encoding stage, is run instead). Child
+   records that appear while the driver runs are picked up in the same call.
 3. **Score** every queue item that has no scorer stage.
 4. **Sync memory:** one MuninnDB memory per finished record (`memory.py`).
 
@@ -95,6 +95,7 @@ from minilab.records import (
     Status,
     check_run_id,
 )
+from minilab.referee import run_referee_stage
 from minilab.run import (
     ManifestExists,
     MemoryPolicy,
@@ -126,12 +127,14 @@ __all__ = [
     "load_isolation",
     "load_settings",
     "next_stage",
+    "record_stages",
     "run_lock",
     "start_run",
 ]
 
 STAGE_ORDER: tuple[Stage, ...] = (
     Stage.generator,
+    Stage.referee,
     Stage.encoding,
     Stage.falsifier,
     Stage.literature,
@@ -141,12 +144,20 @@ STAGE_ORDER: tuple[Stage, ...] = (
     Stage.scorer,
     Stage.queue,
 )
-"""Every stage, in the design's order (doc-gmj, "Records and stages")."""
+"""Every stage, in the design's order (doc-gmj, "Records and stages"; doc-rr3)."""
 
-RECORD_STAGES: tuple[Stage, ...] = STAGE_ORDER[1:7]
+
+def record_stages(*, referee: bool = True) -> tuple[Stage, ...]:
+    """The stages run on each record after generation and before scoring."""
+    if referee:
+        return STAGE_ORDER[1:8]
+    return STAGE_ORDER[2:8]
+
+
+RECORD_STAGES: tuple[Stage, ...] = record_stages(referee=True)
 """The stages the driver runs on each record, after generation and before scoring."""
 
-_PROPOSED_STAGES: frozenset[Stage] = frozenset({Stage.encoding, Stage.falsifier})
+_PROPOSED_STAGES: frozenset[Stage] = frozenset({Stage.referee, Stage.encoding, Stage.falsifier})
 """The stages that take a `proposed` record. The falsifier always sets killed
 or survived, so the later stages take only `survived` records."""
 
@@ -195,6 +206,10 @@ class DriverSettings(BaseModel):
     """Seeds the falsifier's search."""
     benchmark: bool = False
     """A benchmark run: `check_benchmark` must pass when it starts and on every resume."""
+    referee: bool = True
+    """Whether to gate records at `Stage.referee` before encoding."""
+    auto_referee: bool = False
+    """Whether `default_runners` runs `Stage.referee` automatically vs pausing for import."""
 
 
 def _driver_dir(root: Path, run_id: str) -> Path:
@@ -209,9 +224,13 @@ def load_settings(store: RecordStore, run_id: str) -> DriverSettings:
     """Read a run's driver settings (written by `start_run`).
 
     Raise `FileNotFoundError` if the run has none: a default would quietly
-    turn off a benchmark run's checks.
+    turn off a benchmark run's checks. Legacy `settings.json` files saved
+    before `Stage.referee` existed lack `"referee"`, so they default to False.
     """
-    return DriverSettings.model_validate_json(_settings_path(store.root, run_id).read_bytes())
+    raw = json.loads(_settings_path(store.root, run_id).read_bytes())
+    if isinstance(raw, dict) and "referee" not in raw:
+        raw["referee"] = False
+    return DriverSettings.model_validate(raw)
 
 
 @dataclass(frozen=True)
@@ -242,8 +261,18 @@ Generator = Callable[[Pair, Family, int, Sequence[str], StageContext], Sequence[
 """Makes and stores one batch of records: pair, family, count, earlier statements."""
 
 
-def default_runners() -> dict[Stage, StageRunner]:
-    """The real stage functions, with the run's ledger, budget, and backends."""
+def default_runners(*, auto_referee: bool = False) -> dict[Stage, StageRunner]:
+    """The real stage functions, with the run's ledger, budget, and backends.
+
+    By default `Stage.referee` is omitted so `drive` pauses at `Stage.referee`
+    for interactive cross-family export/import (`minilab referee export` /
+    `import`). Pass `auto_referee=True` to run automated `run_referee_stage`.
+    """
+
+    def referee(record_id: str, ctx: StageContext) -> object:
+        return run_referee_stage(
+            record_id, ledger=ctx.ledger, budget=ctx.budget, backends=ctx.backends
+        )
 
     def encoding(record_id: str, ctx: StageContext) -> object:
         return run_encoding_stage(
@@ -279,7 +308,7 @@ def default_runners() -> dict[Stage, StageRunner]:
             record_id, ledger=ctx.ledger, budget=ctx.budget, backends=ctx.backends
         )
 
-    return {
+    runners: dict[Stage, StageRunner] = {
         Stage.encoding: encoding,
         Stage.falsifier: falsifier,
         Stage.literature: literature,
@@ -287,6 +316,9 @@ def default_runners() -> dict[Stage, StageRunner]:
         Stage.triviality: triviality,
         Stage.prover: prover,
     }
+    if auto_referee:
+        runners[Stage.referee] = referee
+    return runners
 
 
 def default_generator(
@@ -305,18 +337,21 @@ def default_generator(
     )
 
 
-def next_stage(record: Record) -> Stage | None:
+def next_stage(record: Record, *, referee: bool = True) -> Stage | None:
     """The stage the driver runs next on `record`, or None if the record is done.
 
     A record is done at a final status, when `ambiguous` (its child goes on),
-    and when every stage in `RECORD_STAGES` is written.
+    and when every stage in `record_stages(referee=referee)` is written. A
+    record that has already entered `encoding` never runs `Stage.referee`.
     """
     if record.status in FINAL_STATUSES or record.status not in (
         Status.proposed,
         Status.survived,
     ):
         return None
-    for stage in RECORD_STAGES:
+    for stage in record_stages(referee=referee):
+        if stage is Stage.referee and Stage.encoding in record.stages:
+            continue
         if stage not in record.stages:
             if record.status is Status.proposed and stage not in _PROPOSED_STAGES:
                 return None
@@ -490,20 +525,24 @@ def _status_value(record: Record) -> str:
     return record.status.value
 
 
-def _finished(record: Record) -> bool:
+def _finished(record: Record, *, referee: bool = True) -> bool:
     """A record whose memory the driver writes: final, or survived with nothing left."""
     if record.status in FINAL_STATUSES:
         return True
-    return record.status is Status.survived and next_stage(record) is None
+    return record.status is Status.survived and next_stage(record, referee=referee) is None
 
 
-def _sync_memory(store: RecordStore, run_id: str, memory: MemoryClient | None) -> int:
+def _sync_memory(
+    store: RecordStore, run_id: str, memory: MemoryClient | None, *, referee: bool = True
+) -> int:
     """Write a memory for each finished record not yet synced at its status. Return
     how many are left unsynced."""
     path = _driver_dir(store.root, run_id) / "memory.jsonl"
     synced = {(e.get("record_id"), e.get("status")) for e in _read_jsonl(path)}
     pending = [
-        r for r in store.list(run_id) if _finished(r) and (r.id, _status_value(r)) not in synced
+        r
+        for r in store.list(run_id)
+        if _finished(r, referee=referee) and (r.id, _status_value(r)) not in synced
     ]
     if memory is None:
         return len(pending)
@@ -529,11 +568,14 @@ def _sync_memory(store: RecordStore, run_id: str, memory: MemoryClient | None) -
     return left
 
 
-def _score_queue(store: RecordStore, run_id: str) -> None:
+def _score_queue(store: RecordStore, run_id: str, *, referee: bool = True) -> None:
     """Score each queue item that is done. A record with a stage still to run is
     not scored yet, so its score is never frozen before its proof exists."""
     for item in queue_items(store, run_id):
-        if Stage.scorer in item.record.stages or next_stage(item.record) is not None:
+        if (
+            Stage.scorer in item.record.stages
+            or next_stage(item.record, referee=referee) is not None
+        ):
             continue
         data = cast(dict[str, JsonValue], item.score.model_dump(mode="json"))
         store.write_stage(
@@ -650,7 +692,7 @@ def _run_records(
                 progressed = True
                 continue
             record = listed
-            while (stage := next_stage(record)) is not None:
+            while (stage := next_stage(record, referee=ctx.settings.referee)) is not None:
                 runner = runners.get(stage)
                 if runner is None:
                     outcome.waiting.append(record.id)
@@ -725,7 +767,11 @@ def drive(
             raise ValueError(f"the memory client's manifest is not run {run_id}'s manifest")
         outcome = RunOutcome(run_id=run_id, finished=False)
         _log_event(store.root, run_id, event="drive-start")
-        chosen = default_runners() if runners is None else runners
+        chosen = (
+            default_runners(auto_referee=ctx.settings.auto_referee)
+            if runners is None
+            else runners
+        )
         try:
             # Records first, so a generator family at its usage limit does not
             # hold up the records that already exist.
@@ -736,8 +782,8 @@ def drive(
             outcome.stopped = str(stop)
             _log_event(store.root, run_id, event="stopped", reason=outcome.stopped)
         outcome.over_budget = sorted(set(outcome.over_budget))
-        _score_queue(store, run_id)
-        outcome.unsynced = _sync_memory(store, run_id, memory)
+        _score_queue(store, run_id, referee=ctx.settings.referee)
+        outcome.unsynced = _sync_memory(store, run_id, memory, referee=ctx.settings.referee)
         outcome.finished = outcome.stopped is None and not outcome.skipped and not outcome.waiting
         _log_event(
             store.root,
